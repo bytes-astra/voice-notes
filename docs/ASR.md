@@ -23,6 +23,7 @@
 - **ITN 自带标点**（ITN 开关在 `engine.rs` 的 `Engine::new`）：开 ITN 的 SenseVoice 自己就输出标点（关 ITN 才是纯文本）。标点模型只用于流式，叠在整段上会变成「。。」。
 - **短句合并**（`asr.rs` 的 `SegmentMerger`）：VAD 切出来的句子短于 3 秒（`MERGE_MIN_SECONDS`）不立刻定稿，等下一句来了**在音频层**合成一句再识别 —— 短句单独送 SenseVoice 时上下文太少，容易把词认错。两段之间隔超过 2 秒（`MERGE_MAX_GAP_SECONDS`）就不合并，否则「说完停顿十秒再开口」会被连成一句。**录音和文件转写两条生产路径都走 `OfflineSession`**，所以行为一致；`Engine::transcribe`（只给测试/探针用）也接了同一个合并器，否则两边结果对不上。
 - **VAD 参数整段和流式必须一致**：两边都走 `engine.rs` 的同一个 `vad_config()` 构造（`threshold` / `min_silence_duration` / `min_speech_duration` / `window_size` 等共有参数只写一份，改一边忘了另一边 → 同一段音频在两个模式里切出不同数量的句子）。**唯一允许不同的是 `max_speech_duration`**：整段 30 秒（用来切句）、流式 20 秒（门控的耐心上限）—— 两条路径用它的地方不同，**不要统一**。`engine/tests.rs` 的 `两模式_vad_参数一致` 守着这条。
+- **`threshold` 取 0.2**（`engine.rs` 的 `VAD_THRESHOLD`），比 Silero 官方默认 0.5 敏感。原因：手机外放 + BGM 是远场 + 混响 + 音乐叠加，语音概率长期在 0.2–0.4 之间抖，0.5 会把整段人声判成非语音丢掉（2026-11-28 真实采集：0.5 判成语音 23.3% / 171 字，0.2 为 41.2% / 288 字，裸识别上限 303 字；tts / noisy 语料 CER 不退化）。**别按官方默认调回 0.5** —— 那等于把「带 BGM 的人声」整段丢掉；要收紧前先用 `mic_probe` 的 `probe_vad_thresholds` 重新量。
 
 ## 流式模式
 
