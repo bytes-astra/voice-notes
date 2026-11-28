@@ -580,6 +580,24 @@ const MAX_SEGMENT_SECONDS: f32 = 30.0;
 /// 不一样，同一段音频在两个模式里会切出不同数量的句子。
 const VAD_MIN_SILENCE: f32 = 0.3;
 
+/// VAD 的语音判定阈值（Silero 输出「这是语音」的概率下限）。
+///
+/// 0.5 是 Silero 官方默认，按**近场、干净人声**标定。手机外放 + BGM 是远场 +
+/// 混响 + 音乐叠加，语音概率长期在 0.2–0.4 之间抖：threshold 0.5 会把整段
+/// 人声判成非语音丢掉。2026-11-28 真实采集（120s，手机外放短视频）实测：
+///
+/// | threshold | VAD 判成语音 | 识别字数 |
+/// | --- | --- | --- |
+/// | 0.5 | 23.3% | 171 |
+/// | 0.3 | 33.1% | 237 |
+/// | 0.2 | 41.2% | 288 |
+///
+/// 裸识别（不走 VAD）上限 303 字，0.2 补回的段落与裸识别文本对得上；
+/// tts-* / noisy-tts-* 语料 CER 在 0.5 / 0.3 / 0.2 下无退化。取 0.2。
+///
+/// 整段 / 流式 / 云端门控共用这一份 —— 见 `vad_config`。
+const VAD_THRESHOLD: f32 = 0.2;
+
 /// 流式门控 VAD 的「一句话最长」阈值（秒）。
 ///
 /// 与整段的 MAX_SEGMENT_SECONDS 不同是**有意的**：流式拿 VAD 只做静音门控
@@ -601,7 +619,7 @@ fn vad_config(model: Option<String>, max_speech_duration: f32) -> VadModelConfig
     VadModelConfig {
         silero_vad: SileroVadModelConfig {
             model,
-            threshold: 0.5,
+            threshold: VAD_THRESHOLD,
             min_silence_duration: VAD_MIN_SILENCE,
             min_speech_duration: 0.25,
             window_size: VAD_WINDOW as i32,

@@ -345,6 +345,40 @@ fn probe_real_mic() {
     }
     println!("\n（素材 {:.1}s）", mono16.len() as f32 / 16_000.0);
 
+    // 「不走 VAD」对照：上面几条路径都被 VAD 判过语不语音，这条完全不经 VAD
+    // —— 门控 / VAD 丢掉的那段音频，识别器本人能不能出字。切成 20s 窗口直接
+    // decode（超过单次上限就切窗，和 OfflineSession::recognize_segment 一个思路）。
+    println!("\n════ 不走 VAD 直接识别（20s 窗口）════");
+    let window = 20 * 16_000usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut no_vad_chars = 0usize;
+    let mut start = 0usize;
+    while start < mono16.len() {
+        let end = (start + window).min(mono16.len());
+        let text = engine.recognize(&mono16[start..end]);
+        if !text.trim().is_empty() {
+            no_vad_chars += text.chars().count();
+            lines.push(format!(
+                "  {:.1}s → {:.1}s  {}",
+                start as f32 / 16_000.0,
+                end as f32 / 16_000.0,
+                text
+            ));
+        }
+        if end >= mono16.len() {
+            break;
+        }
+        start += window;
+    }
+    for line in &lines {
+        println!("{line}");
+    }
+    println!(
+        "  共 {} 个非空窗口，裸识别 {} 字",
+        lines.len(),
+        no_vad_chars
+    );
+
     // 缺口分析：每个空档里到底有没有声音、峰值多少 —— 「丢音频」问题的答案形式
     let (segments, _, _) = run_session(&engine, &vad, &mono16);
     println!("\n════ 句子时间线（{} 句）════", segments.len());
@@ -353,4 +387,69 @@ fn probe_real_mic() {
     }
     println!("\n════ 空档分析 ════");
     report_gaps(&mono16, &segments);
+}
+
+/// 阈值扫描：同一段真实音频，VAD threshold 从 0.5 往下调，看「判成语音的比例」
+/// 和「识别字数」怎么变 —— 定修复口径用。
+#[test]
+fn probe_vad_thresholds() {
+    let Some(paths) = model_paths() else {
+        eprintln!("跳过：找不到 SenseVoice 模型");
+        return;
+    };
+    let engine = std::sync::Arc::new(Engine::new(&paths, "zh", true).expect("加载模型"));
+    let base = engine.vad_config().expect("需要 VAD 模型");
+
+    // 语料回归：threshold 往下调，干净 / 噪声 TTS 的 CER 有没有退化。
+    if std::env::var("VOICE_NOTES_SWEEP_CORPUS").is_ok() {
+        let mut files = common::corpus("tts-");
+        files.extend(common::corpus("noisy-"));
+        println!("\n{:<16} {:>7} {:>7} {:>7}", "语料", "0.50", "0.30", "0.20");
+        for (name, file) in files {
+            let Some(reference) = common::reference_for(&file) else {
+                continue;
+            };
+            let wave = sherpa_onnx::Wave::read(&file.display().to_string()).expect("读取 WAV");
+            let samples = wave.samples().to_vec();
+            let mut row = vec![];
+            for threshold in [0.5f32, 0.3, 0.2] {
+                let mut vad = base.clone();
+                vad.silero_vad.threshold = threshold;
+                let (segments, _, _) = run_session(&engine, &vad, &samples);
+                let text: String = segments.iter().map(|(_, _, t)| t.as_str()).collect();
+                let (errors, total) = common::cer(&text, &reference);
+                row.push(errors as f32 / total.max(1) as f32 * 100.0);
+            }
+            println!(
+                "{:<16} {:>6.1}% {:>6.1}% {:>6.1}%",
+                name, row[0], row[1], row[2]
+            );
+        }
+        return;
+    }
+
+    let Ok(path) = std::env::var("VOICE_NOTES_MIC_FILE") else {
+        return;
+    };
+    let wave = sherpa_onnx::Wave::read(&path).expect("读取 WAV");
+    let mono16 = wave.samples().to_vec();
+    println!(
+        "\n{:<10} {:>10} {:>10} {:>8}",
+        "threshold", "VAD语音", "覆盖", "字数"
+    );
+    for threshold in [0.5f32, 0.3, 0.2] {
+        let mut vad = base.clone();
+        vad.silero_vad.threshold = threshold;
+        let ratio = vad_speech_ratio(&vad, 60.0, &mono16);
+        let (segments, covered, chars) = run_session(&engine, &vad, &mono16);
+        println!(
+            "{:<10.2} {:>9.1}% {:>9.1}s {:>8}",
+            threshold, ratio, covered, chars
+        );
+        if threshold < 0.5 {
+            for (start, end, text) in &segments {
+                println!("    {start:>6.1}s → {end:>6.1}s  {text}");
+            }
+        }
+    }
 }
