@@ -64,6 +64,29 @@ VOICE_NOTES_MODEL_DIR=... cargo test --test resample_probe -- --nocapture       
 | `streaming_long_probe` | 没变成文字的音频 ≤ 1.0 s | 流式没有静音可 excuses |
 | `resample_probe` | 重采样一圈后长度比例 ±1%、识别结果差异 ≤ 5% | 比例不对 = 采样率算错了 |
 
+### VAD 灵敏度：`mic_probe`
+
+怀疑「有人声却被 VAD 丢掉」（手机外放、带 BGM）时用它 —— 抓真实麦克风（同一套设备协商 + 同一个 `LinearResampler`）或喂已存的 16 kHz WAV，输出 VAD 判成语音的比例、覆盖率、字数、**「不走 VAD 直接识别」对照**，以及每个空档的峰值（有声音却没句子 = VAD 判错）。不设模型目录时只做音频分析。
+
+```bash
+# 抓 60 秒真实麦克风（手机外放时用这个）
+VOICE_NOTES_MODEL_DIR=... VOICE_NOTES_MIC_SECONDS=60 cargo test --test mic_probe -- --nocapture
+
+# 离线复现已抓的 WAV（落盘文件是 <前缀>-16k.wav）
+VOICE_NOTES_MODEL_DIR=... VOICE_NOTES_MIC_FILE=/tmp/x-16k.wav \
+  cargo test --test mic_probe probe_real_mic -- --nocapture
+
+# 阈值扫描：同一段 WAV 在 0.5 / 0.3 / 0.2 下的 VAD 比例、覆盖率、字数
+VOICE_NOTES_MODEL_DIR=... VOICE_NOTES_MIC_FILE=/tmp/x-16k.wav \
+  cargo test --test mic_probe probe_vad_thresholds -- --nocapture
+
+# 语料回归：tts-* / noisy-tts-* 在 0.5 / 0.3 / 0.2 下的 CER（改阈值前必跑）
+VOICE_NOTES_MODEL_DIR=... VOICE_NOTES_SWEEP_CORPUS=1 \
+  cargo test --test mic_probe probe_vad_thresholds -- --nocapture
+```
+
+基线（2026-11-28，手机外放短视频 120 s）：threshold 0.5 → VAD 23.3% / 171 字；0.2 → 41.2% / 288 字；不走 VAD 的裸识别 303 字。`VAD_THRESHOLD` 调回 0.5 前先复量一遍。
+
 ## 📉 质量门禁：识别质量不得退化
 
 `src-tauri/tests/quality_gate.rs` 量的是**生产路径**（`OfflineSession` / `StreamingSession`，
