@@ -5,7 +5,10 @@
 > （审的是「有没有缺陷漏网」），这份是**「现状不够好」**的改进清单（审的是「能不能更好」）。
 > 两份不要合并 —— 前者的条目是「必须守住」，后者的条目是「可以变好」，混在一起会稀释优先级。
 >
-> **当前状态**：**14 条里 12 条已归档**；BL-1（接 CI）与 BL-11（Linux 摸底）按 Hugh 的决定不做。
+> **当前状态**：**22 条里 12 条已归档**；BL-1（接 CI）与 BL-11（Linux 摸底）按 Hugh 的决定不做。
+> 2026-11-28 代码两轮审查后追加 8 条（BL-15 ~ BL-22），已按性质归到对应档：
+> 第一档补防线 5 条（BL-15 VAD 阈值守卫、BL-16 锁风格、BL-17 凭据扩散、BL-18 纯函数测试、BL-21 select 无障碍），
+> 第二档结构简化 2 条（BL-19 事件转发、BL-20 大文件拆分），第三档 1 条（BL-22 MiMo-V2.6 评估）。
 > 已归档 12 条：BL-2 格式门禁、BL-3 录音槽合并、BL-4 错误码类型化、BL-5 云端归一器、BL-12 经典脚本技术债（均 2026-11-24）、
 > BL-8 前端纯函数单测、BL-10 日志轮转份数（均 2026-11-26）、BL-9 样式拆分、BL-7 MSRV 1.90、BL-6 云端质量基线、BL-13 provider 时间戳（均 2026-11-28）、
 > BL-14 本地「一直在说话却没有输出」（诊断 2026-11-28、阈值修复 2026-11-29）。
@@ -79,6 +82,73 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
   能变红（改一处缩进 → exit 1 并指出 `record.rs:163`）。
 
 ---
+
+### BL-15 · VAD 阈值 0.2 的守卫与测试同源 ⬜
+
+**现状**：`bb1074a` 把 VAD `threshold` 从 0.5 降到 0.2（远场带 BGM 的人声不再整段丢弃），
+`AGENTS.md` 明写「`threshold` 恒 0.2，别按 Silero 官方默认调回 0.5」—— 但**没有任何断言钉住这个值**。
+现有守卫 `both_modes_share_vad_params`（`engine/tests.rs:313`）只保证两条路径**一致**，不保证**值对**：
+有人改回 0.5，它照样绿，而那个「外放 BGM 只出开头一段」的 bug 就复活了。
+
+**另一个同源问题**：`record/tests.rs:85` 的测试 VAD 配置**硬编码 `threshold: 0.5`**，和生产
+（0.2）分叉。那条测「VAD 只用来门控」的用例跑的是 0.5 的世界 —— 测试通过不能说明生产行为。
+
+**改法**：
+1. `engine/tests.rs` 的 `both_modes_share_vad_params` 加一条 `assert_eq!(threshold, VAD_THRESHOLD)`。
+2. `record/tests.rs` 的 `vad_detector()` 改成复用生产的 `vad_config()`（或至少读 `VAD_THRESHOLD`），
+   不要手写一份。
+
+**验证**：mutation 自证 —— 把 `VAD_THRESHOLD` 改回 0.5 → 断言必须红；`cargo test --lib` 全绿。
+
+### BL-16 · `audio.rs` 的锁处理风格统一（`stop()` 会 panic）⬜
+
+**现状**：同一个文件里两种写法 —— `samples.lock()` 的 5 处用 `if let Ok(guard) = ...` 兜底，
+但 `error.lock().unwrap()` 有 2 处（`audio.rs:367, 375`）用 `.unwrap()`。
+`stop()` 是收尾路径的关键函数（`finish_recording` 调它），error 槽被 poison
+（另一线程持锁时 panic 过）的话，`stop()` 自己 panic —— 用户看到「停止超时」而不是真实错误。
+
+**改法**：两处 `.unwrap()` 统一成 `if let Ok(...)`，与同文件其余 5 处一致。
+（`inject_error` 是 `#[cfg(test)]`，可以留 `unwrap`，但顺手统一更好。）
+
+**验证**：`cargo test --lib` 全绿；mutation 自证无意义（改回 `unwrap` 不会红，这条是风格/稳健性统一）。
+
+### BL-17 · 凭据扩散面收口 ⬜
+
+**现状**：两个独立的凭据暴露面：
+
+1. **`Settings` 整体 clone 带 `api_key` 明文** —— `engine.rs:382` 的 `install_engine`：
+   `settings.lock().map(|s| s.clone())` clone 了整个 `Settings`（含 `cloud_profiles[].api_key`
+   明文），只为了读 `language` / `itn` / `model_dir` / `hotwords`。每次录音跑一次。
+2. **`CloudProfile` derive `Debug`**（`settings.rs:52`）—— 今天没有任何 `{:?}` 打它，但只要
+   有人加一行 `log::info(format!("{:?}", profile))` 就把 API key 写进日志。RC-K6 的源码级守卫
+   只盯「日志脱敏」，不盯 `Debug` 输出。
+
+**改法**：
+1. `install_engine` 改成只取引擎身份需要的字段（或给 `Settings` 加 `engine_identity()` 方法），
+   不整体 clone。
+2. `CloudProfile` 手写 `impl Debug`，把 `api_key` 打成 `***`（与 `mask_secret` 同一口径）。
+
+**验证**：`cargo test --lib` 全绿；mutation 自证 Debug 脱敏（加一个临时 `{:?}` 打印 → 输出不含 key）。
+
+### BL-18 · `overlap_cut` / `is_merge_punct` 补测试 ⬜
+
+**现状**：超长句（>90 秒窗口）合并时**裁掉公共前缀**的纯函数 `overlap_cut`（`asr.rs:193`）
+测试引用 **0 次**，它调用的 `is_merge_punct` 同样 0 次。`merge_transcripts` 有 4 次引用，
+但那是粗粒度 —— `overlap_cut` 的字节边界逻辑（`next_bytes` 映射、`MIN_OVERLAP_CHARS..=max`
+反向扫描）恰恰最容易在全角/emoji 上写错。
+
+**改法**：给两个纯函数直接补断言（边界值、全角、emoji、无重叠、重叠超过上限）。
+
+**验证**：`cargo test --lib` 全绿；mutation 自证 —— 把 `MIN_OVERLAP_CHARS` 或反向扫描改坏 → 断言红。
+
+### BL-21 · `select.js` 补 `role="listbox"` ⬜
+
+**现状**：`select.js` 自绘下拉声明了 `aria-haspopup="listbox"`、`aria-expanded`、`aria-selected`，
+键盘也可达（`keydown`），但弹层本身没有 `role="listbox"` —— 屏幕阅读器拿到的是一个无角色容器。
+
+**改法**：弹层加 `role="listbox"`，选项加 `role="option"`。**纯属性，不改行为。**
+
+**验证**：`check:ui` 不变（239/239）；`check:deps` 全绿。
 
 ## 第二档：结构简化（收益明确，但要动共享结构）
 
@@ -193,6 +263,35 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 - **验证**：`cargo test --lib` 300 → **302 passed**；`npm run check` 全绿（含新增的 `check:fmt`）；`npm run check:ui` **239/239**。
 
 ---
+
+### BL-19 · 事件转发重复收口 ⬜
+
+**现状**：`SilentHint` 的 match 转发在 `record.rs` 写了 3 遍（`run_local_offline` 的 push /
+收尾 push / finish）+ 流式 / 云端各 1 处 = **5 处**；`lib.rs` 里 `SegmentPayload` /
+`PartialPayload` / `SilentHintPayload` 三个载荷 + `StreamEmitter::apply` 与整段闭包的两段
+映射逻辑。**加一个新事件变体要改 5+ 处。**
+
+**改法**：抽共用的 `emit_offline_event` / `emit_stream_event`（`record.rs` 与 `lib.rs` 各自的
+接线层），让「一个事件变体 → 一处转发」。
+
+**验证**：`cargo test --lib` 全绿；`check:ui` 239/239 不变；mutation 自证 —— 新增一个事件变体
+只改一处就能编译过。
+
+### BL-20 · 大文件按职责拆分 ⬜
+
+**现状**：
+- `src/status.js` **805 行**，三件事混在一起：引擎状态徽标、**云端连接列表**（`renderCloudProfiles`
+  / `syncRowOrder` / `createProfileRow` 约 200 行）、**语言/设备下拉**。云端列表逻辑最复杂
+  （行复用、就地展开、焦点保持），和「状态栏」是两回事。
+- `src-tauri/src/asr/cloud/tests.rs` **1259 行**，三个 provider 的测试堆在一个文件；
+  `aliyun/tests.rs` / `volcengine/tests.rs` 都是独立目录，这个却是单文件。
+
+**改法**：
+1. `status.js` 的云端列表拆成 `src/cloud-profiles.js`（约 -200 行）。**注意依赖方向** ——
+   `check:deps` 规则四要求 `src/` 下每个 `.js` 登记在层表里，新模块的层级要重新排。
+2. `asr/cloud/tests.rs` 按 provider 拆目录。
+
+**验证**：`npm run check` 全绿；`check:deps` 单向性不破；`check:ui` 239/239；Rust 测试条数不变。
 
 ## 第三档：中期升级
 
@@ -444,6 +543,31 @@ README 的 Linux 一节是「CI 不出 Linux 包，需要自己构建」。**Lin
 3. 若纯音乐段在 0.2 下出现幻觉文本，收紧 `min_speech_duration`（0.25 → 0.3~0.4）比把阈值调回去更精准 —— 等真实反馈再定。
 
 **边界收窄（2026-11-28 第二次提交）**：云端客户端提交族（Realtime）也补上了同一条 `gated_audio_warning`（label 区分「云端」）；服务端断句族 `gated == false`、静音照上传，本来就不产生门控告警。
+
+---
+
+### BL-22 · 评估 MiMo-V2.6 云端 provider ⬜ 2026-11-28 调研
+
+**调研结论（2026-11-28，未动代码）**：
+
+- **本地接不进**：MiMo-V2.5-ASR 是 **Audio-LLM**（8 通道 RVQ tokenizer + 36 层 Qwen2，约
+  7.5–8B 参数），**没有 ONNX 导出**，sherpa-onnx 的流式架构（transducer / paraformer /
+  zipformer2CTC）装不下它；官方 demo 要 Python 3.12 + CUDA ≥ 12.0 + `flash-attn`；
+  14.9 GB（F16）/ 4.2 GB（Q4_K）。而且**没有流式 API** —— 只有整段/文件转写。
+  强行接会推翻项目的硬约束（纯 Rust、CPU、几百 MB、200 ms 流式）。
+- **云端可以接**：小米有公开 API（国内 ¥0.5/小时、海外 $0.074/小时）。**但注意**：
+  V2.5 系列 2026-10-14 起下线、自动切 **V2.6**（已过期）—— 真要接对接的是 V2.6 的 API，
+  模型名与协议可能不同。
+- **它的强项恰好是本项目的痛点**：中文方言（吴/粤/闽/川）、中英混说、**强噪音远场**、
+  多说话人、原生标点。BL-14 的「外放 BGM + 人声」远场场景正是它的长处。
+
+**改法**（若决定接）：先摸 V2.6 的 API 协议形态（是流式还是整段、断句在哪一侧），
+再决定归到现有三家哪一档、是否需要新的 provider 抽象。参照 BL-6 的做法：**先拿真 key 跑一批
+实测 CER**（跟本地基线比），不要只看宣传的 WER 数字。
+
+**注意**：它是整段/文件转写，不是实时流式，和现有三家的「流式出字」能力不对等。
+若只为「方言 + 嘈杂场景的识别质量」，也可以走现有「文件转写」路径用它的 API，
+不一定非要进云端实时模式。
 
 ---
 
