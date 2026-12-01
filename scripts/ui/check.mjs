@@ -166,6 +166,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value))
             }
             return clone(window.__mockStatus)
           case 'save_cloud_profile': {
+            if (window.__mockSaveGate) await window.__mockSaveGate
             // 云端配置现在是**连接列表**：每条一整套配置。凭据只回传掩码
             // （明文不留 —— 跟真后端一个口径）。
             const profiles = upsertMockProfile(window.__mockStatus.cloudProfiles, args)
@@ -1792,16 +1793,36 @@ check(
   '编辑区默认收起',
   !(await page.locator('#cloud-editor').isVisible()),
 )
-// 添��一条连接：编辑区展开 → 填 → 保存 → 列表里出现一行。
-await page.locator('#cloud-add').click()
-await page.waitForTimeout(150)
+// 用键盘进入新增表单，从服务商继续 Tab 到名称。
+await page.locator('#cloud-add').press('Enter')
 check('添加连接后编辑区展开', await page.locator('#cloud-editor').isVisible())
+const focused = (selector) => page.locator(selector).evaluate((el) => el === document.activeElement)
+check('新增连接时聚焦服务商', await focused('#cloud-provider-select button'))
+await page.keyboard.press('Tab')
+check('新增后 Tab 进入名称字段', await focused('#cloud-label'))
 await page.locator('#cloud-label').fill('阿里·生产')
 await page.locator('#cloud-base-url').fill('https://example.invalid/v1')
 await page.locator('#cloud-api-key').fill('mock-key')
 await page.locator('#cloud-model').fill('qwen-audio-3.1-asr-flash-streaming')
-await page.locator('#cloud-save').click()
-await page.waitForTimeout(300)
+// 首次请求挂起后重复触发保存，再拒绝它：草稿应保留，重试只新增一行。
+await page.evaluate(() => {
+  window.__mockSaveGate = new Promise((_, reject) => { window.__rejectSave = reject })
+})
+await page.locator('#cloud-save').press('Enter')
+await page.locator('#cloud-save').dispatchEvent('click')
+check('保存期间禁用按钮', await page.locator('#cloud-save').isDisabled())
+check('重复保存只发一次请求', await page.evaluate(() =>
+  window.__mockCalls.filter(([cmd]) => cmd === 'save_cloud_profile').length === 1))
+await page.evaluate(() => {
+  window.__rejectSave('error.unknown')
+  window.__mockSaveGate = null
+})
+check('保存失败后可重试且保留草稿',
+  await page.locator('#cloud-save').isEnabled() && await page.locator('#cloud-label').inputValue() === '阿里·生产')
+check('保存失败后键盘焦点留在保存按钮', await focused('#cloud-save'))
+await page.keyboard.press('Enter')
+await page.locator('#cloud-editor').waitFor({ state: 'hidden' })
+check('新增保存后焦点回到添加按钮', await focused('#cloud-add'))
 check(
   '保存后列表里有一条连接',
   (await page.locator('#cloud-profiles .cloud-profile').count()) === 1,
@@ -2070,10 +2091,12 @@ check(
 )
 
 // 取消：编辑区收起，列表不变。
-await page.locator('#cloud-profiles .cloud-profile').nth(1).locator('[data-action="edit"]').click()
-await page.waitForTimeout(200)
+const editButton = page.locator('#cloud-profiles .cloud-profile').nth(1).locator('[data-action="edit"]')
+await editButton.press('Enter')
+check('编辑已有连接时聚焦名称字段', await focused('#cloud-label'))
 await page.locator('#cloud-label').fill('不该被保存')
-await page.locator('#cloud-cancel').click()
+await page.locator('#cloud-cancel').press('Enter')
+check('取消编辑后焦点回到原行编辑按钮', await editButton.evaluate((el) => el === document.activeElement))
 await page.waitForTimeout(200)
 check('取消后编辑区收起', !(await page.locator('#cloud-editor').isVisible()))
 check(
@@ -2278,6 +2301,24 @@ check(
 )
 await page.locator('#cloud-cancel').click()
 await page.waitForTimeout(150)
+
+// 上一份保存还没返回时可以打开另一份草稿。旧回包只刷新列表。
+await page.locator('#cloud-profiles [data-action="edit"]').first().press('Enter')
+await page.evaluate(() => {
+  window.__mockSaveGate = new Promise((resolve) => { window.__finishSave = resolve })
+})
+await page.locator('#cloud-save').press('Enter')
+await page.locator('#cloud-add').press('Enter')
+await page.locator('#cloud-label').fill('下一份草稿')
+await page.evaluate(() => {
+  window.__finishSave()
+  window.__mockSaveGate = null
+})
+await page.waitForFunction(() => !document.querySelector('#cloud-save').disabled)
+check('上一份保存返回后，新草稿和焦点保留',
+  await page.locator('#cloud-editor').isVisible() && await focused('#cloud-label') &&
+  await page.locator('#cloud-label').inputValue() === '下一份草稿')
+await page.locator('#cloud-cancel').press('Enter')
 
 // ── 侧边栏折叠：只留图标的一条窄栏 ──
 const sidebarWidth = () =>

@@ -174,8 +174,7 @@ export function refreshCloudModelOptions(provider) {
 /// 已有连接换 provider 只会带来「旧密钥发给新端点」这类麻烦，所以界面直接
 /// 锁住下拉 —— 要换服务商请删除这条后重新添加。新连接还没有已存凭据，
 /// 换服务商不存在跨家沿用的问题。
-let editingProfileId = null
-let editorOpen = false
+let cloudEditor = null
 let editorProvider = 'realtime'
 
 /// 活动连接的 provider（没有就按默认走）。
@@ -185,8 +184,7 @@ function activeCloudProvider() {
 
 /// 打开编辑区（`profile` 为空 = 新增一条）。
 export function openCloudEditor(profile) {
-  editingProfileId = profile?.id || null
-  editorOpen = true
+  cloudEditor = { profileId: profile?.id ?? null }
   els.cloudEditor.classList.remove('hidden')
   const provider = profile?.provider || activeCloudProvider()
   editorProvider = provider
@@ -204,6 +202,8 @@ export function openCloudEditor(profile) {
   // 「清除凭据」只对**已存凭据**的已有连接有意义。
   els.cloudClearKey.classList.toggle('hidden', !profile?.keyMask)
   placeEditor()
+  const firstField = els.cloudEditor.querySelector('button:not(:disabled), input:not(:disabled)')
+  firstField.focus()
 }
 
 /// provider 下拉变了（用户操作，`app.js` 的 `onChange` 转过来）。
@@ -223,9 +223,7 @@ export function cloudProviderChanged(value) {
 ///
 /// 放在别处（列表统一在下方）的话，点完铅笔视线要来回找 —— 编辑的是哪一行？
 function placeEditor() {
-  const row = editingProfileId
-    ? els.cloudProfiles.querySelector(`[data-profile-id="${CSS.escape(editingProfileId)}"]`)
-    : null
+  const row = cloudRows.get(cloudEditor?.profileId)?.row
   if (row) {
     row.after(els.cloudEditor)
   } else {
@@ -235,13 +233,14 @@ function placeEditor() {
 
 /// 收起编辑区。
 export function closeCloudEditor() {
-  editingProfileId = null
-  editorOpen = false
+  const trigger = cloudRows.get(cloudEditor?.profileId)?.edit ?? els.cloudAdd
+  cloudEditor = null
   els.cloudEditor.classList.add('hidden')
   els.cloudApiKey.value = ''
   // 下次打开可能是「新增」—— 把只读状态复位。
   cloudProviderSelect?.setDisabled(false)
   placeEditor()
+  trigger.focus()
 }
 
 /// 云端配置：连接列表 + 状态行。
@@ -262,7 +261,7 @@ function renderCloudConfig() {
   // 编辑区没开时，provider 下拉跟**活动连接**走。`bindUI` 时 `state.status`
   // 还是 null，只能先填 realtime —— 这里补上回填（RC-K22 的同根问题）。
   // 编辑区开着时不碰它：编辑的是哪条连接由编辑区自己持有。
-  if (cloudProviderSelect && !editorOpen) {
+  if (cloudProviderSelect && !cloudEditor) {
     cloudProviderSelect.setItems(cloudProviderItems(), activeCloudProvider())
   }
 }
@@ -366,12 +365,12 @@ function renderCloudProfiles(status) {
     }
   }
   // 目标顺序：编辑区在被编辑的那一行后面（它在列表里时），其余按连接顺序。
-  const index = profiles.findIndex((profile) => profile.id === editingProfileId)
+  const index = profiles.findIndex((profile) => profile.id === cloudEditor?.profileId)
   const editorInside = editor.parentElement === els.cloudProfiles
   let desired = rows
   if (editorInside) {
     if (index < 0) {
-      // 正在编辑的那条被删了（`editingProfileId` 指向已不存在的 id）：
+      // 正在编辑的那条被删了：
       // 编辑区**节点本身不动**（它马上就要被 closeCloudEditor 移出列表，
       // 这一帧里搬它等于白搬一次 —— 移动 DOM 节点会丢焦点），
       // 其余行按顺序排在它**后面**。
@@ -450,10 +449,14 @@ async function confirmDestructive(message, title) {
 /// 不会出现「换了 provider 但没填新密钥」的情况；后端 `upsert_cloud_profile`
 /// 仍留了兜底（provider 变了且没给新凭据 → 清空），防别的调用方绕过去。
 export async function saveCloudProfile() {
+  const editor = cloudEditor
+  if (!editor || els.cloudSave.disabled) return
+  const saveHadFocus = document.activeElement === els.cloudSave
+  els.cloudSave.disabled = true
   const typed = els.cloudApiKey.value.trim()
   try {
     state.status = await invoke('save_cloud_profile', {
-      id: editingProfileId,
+      id: editor.profileId,
       label: els.cloudLabel.value.trim(),
       baseUrl: els.cloudBaseUrl.value.trim(),
       apiKey: typed ? typed : undefined,
@@ -461,10 +464,16 @@ export async function saveCloudProfile() {
       provider: editorProvider,
     })
     renderStatus()
-    closeCloudEditor()
+    // 等待期间可能已取消，或打开了另一份草稿。
+    if (cloudEditor === editor) closeCloudEditor()
     toast(t('settings.cloudSaved'))
   } catch (error) {
     toast(fmtError(error), 'error')
+  } finally {
+    els.cloudSave.disabled = false
+    if (cloudEditor === editor && saveHadFocus && document.activeElement === document.body) {
+      els.cloudSave.focus()
+    }
   }
 }
 
@@ -472,7 +481,8 @@ export async function saveCloudProfile() {
 ///
 /// 凭据明文不回传前端 → 界面没法「读出来再改」，只能显式清。
 export async function clearCloudProfileKey() {
-  const id = editingProfileId
+  const editor = cloudEditor
+  const id = editor?.profileId
   if (!id) return
   // 凭据明文不回传 → 清除后找不回来，跟删配置一样要问一句。
   const ok = await confirmDestructive(
@@ -483,7 +493,7 @@ export async function clearCloudProfileKey() {
   try {
     state.status = await invoke('clear_cloud_profile_key', { id })
     renderStatus()
-    closeCloudEditor()
+    if (cloudEditor === editor) closeCloudEditor()
     toast(t('settings.cloudKeyCleared'))
   } catch (error) {
     toast(fmtError(error), 'error')
@@ -503,7 +513,7 @@ export async function deleteCloudProfile(id) {
   try {
     state.status = await invoke('delete_cloud_profile', { id })
     renderStatus()
-    if (editingProfileId === id) closeCloudEditor()
+    if (cloudEditor?.profileId === id) closeCloudEditor()
     toast(t('settings.cloudProfileDeleted'))
   } catch (error) {
     toast(fmtError(error), 'error')
@@ -666,7 +676,7 @@ export function refreshSelectItems(localeValue) {
     // （`setItems` 不触发 `onChange`，换掉用户看不见 —— RC-K22）。
     cloudProviderSelect.setItems(
       cloudProviderItems(),
-      editorOpen ? editorProvider : activeCloudProvider(),
+      cloudEditor ? editorProvider : activeCloudProvider(),
     )
   }
 }
