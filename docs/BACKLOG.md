@@ -5,14 +5,14 @@
 > （审的是「有没有缺陷漏网」），这份是**「现状不够好」**的改进清单（审的是「能不能更好」）。
 > 两份不要合并 —— 前者的条目是「必须守住」，后者的条目是「可以变好」，混在一起会稀释优先级。
 >
-> **当前状态**：**22 条里 12 条已归档**；BL-1（接 CI）与 BL-11（Linux 摸底）按 Hugh 的决定不做。
+> **当前状态**：**22 条里 13 条已归档**；BL-1（接 CI）与 BL-11（Linux 摸底）按 Hugh 的决定不做。
 > 2026-11-28 代码两轮审查后追加 8 条（BL-15 ~ BL-22），已按性质归到对应档：
 > 第一档补防线 5 条（BL-15 VAD 阈值守卫、BL-16 锁风格、BL-17 凭据扩散、BL-18 纯函数测试、BL-21 select 无障碍），
 > 第二档结构简化 2 条（BL-19 事件转发、BL-20 大文件拆分），第三档 1 条（BL-22 MiMo-V2.6 评估）。
-> 已归档 12 条：BL-2 格式门禁、BL-3 录音槽合并、BL-4 错误码类型化、BL-5 云端归一器、BL-12 经典脚本技术债（均 2026-11-24）、
+> 已归档 13 条：BL-2 格式门禁、BL-3 录音槽合并、BL-4 错误码类型化、BL-5 云端归一器、BL-12 经典脚本技术债（均 2026-11-24）、
 > BL-8 前端纯函数单测、BL-10 日志轮转份数（均 2026-11-26）、BL-9 样式拆分、BL-7 MSRV 1.90、BL-6 云端质量基线、BL-13 provider 时间戳（均 2026-11-28）、
-> BL-14 本地「一直在说话却没有输出」（诊断 2026-11-28、阈值修复 2026-11-29）。
-> **第二档已清空**（BL-3 / BL-4 / BL-5 全部完成）。
+> BL-14 本地「一直在说话却没有输出」（诊断 2026-11-28、阈值修复 2026-11-29）、BL-19 离线事件转发（2026-12-01）。
+> BL-20 的云端连接 UI 拆分已完成，测试文件整理仍待评估。
 > 登记于 2026-11-23，来自一次全库分析（未改任何生产代码）。
 
 ## 怎么用
@@ -264,34 +264,14 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 
 ---
 
-### BL-19 · 事件转发重复收口 ⬜
+### BL-19 · 事件转发重复收口 ✅ 2026-12-01
 
-**现状**：`SilentHint` 的 match 转发在 `record.rs` 写了 3 遍（`run_local_offline` 的 push /
-收尾 push / finish）+ 流式 / 云端各 1 处 = **5 处**；`lib.rs` 里 `SegmentPayload` /
-`PartialPayload` / `SilentHintPayload` 三个载荷 + `StreamEmitter::apply` 与整段闭包的两段
-映射逻辑。**加一个新事件变体要改 5+ 处。**
+`record::offline_event_on_timeline` 统一处理常规 `push`、尾包 `push` 和 `finish` 的 `OfflineEvent`。调用处保留各阶段的 `discard` 检查；`lib.rs` 统一构造 segment 和 silent hint 载荷，录音缺口提示仍先于 segment，文件转写只转发 segment。带模型的离线尾包和缺口测试通过。
 
-**改法**：抽共用的 `emit_offline_event` / `emit_stream_event`（`record.rs` 与 `lib.rs` 各自的
-接线层），让「一个事件变体 → 一处转发」。
+### BL-20 · 大文件按职责拆分（云端连接 UI 已完成，测试文件待评估）
 
-**验证**：`cargo test --lib` 全绿；`check:ui` 239/239 不变；mutation 自证 —— 新增一个事件变体
-只改一处就能编译过。
-
-### BL-20 · 大文件按职责拆分 ⬜
-
-**现状**：
-- `src/status.js` **805 行**，三件事混在一起：引擎状态徽标、**云端连接列表**（`renderCloudProfiles`
-  / `syncRowOrder` / `createProfileRow` 约 200 行）、**语言/设备下拉**。云端列表逻辑最复杂
-  （行复用、就地展开、焦点保持），和「状态栏」是两回事。
-- `src-tauri/src/asr/cloud/tests.rs` **1259 行**，三个 provider 的测试堆在一个文件；
-  `aliyun/tests.rs` / `volcengine/tests.rs` 都是独立目录，这个却是单文件。
-
-**改法**：
-1. `status.js` 的云端列表拆成 `src/cloud-profiles.js`（约 -200 行）。**注意依赖方向** ——
-   `check:deps` 规则四要求 `src/` 下每个 `.js` 登记在层表里，新模块的层级要重新排。
-2. `asr/cloud/tests.rs` 按 provider 拆目录。
-
-**验证**：`npm run check` 全绿；`check:deps` 单向性不破；`check:ui` 239/239；Rust 测试条数不变。
+- 2026-12-01：`src/cloud-profiles.js` 集中管理 provider、草稿、列表行、事件绑定与焦点。`app.js` 初始化时传入状态更新回调，`status.js` 重绘时传入当前 `Status`。`check:deps`、`check:contract` 和 WebKit 251/251 通过。
+- 待评估：`src-tauri/src/asr/cloud/tests.rs` 的测试组织。可按测试覆盖的会话行为与 provider 职责分组。
 
 ## 第三档：中期升级
 

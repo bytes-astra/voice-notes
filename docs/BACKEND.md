@@ -11,6 +11,7 @@
 - **名字别撞**：`record.rs` 是「录音怎么跑」，`asr.rs` 里的 `OfflineSession` / `StreamingSession` 是「识别会话」，两回事 —— 所以前者不叫 session.rs。两种录音共用 `RecordingRun { stop, discard, rx }`，停止统一走 `finish_recording`：麦克风故障也要先等 ASR 收尾，不能当取消丢文本。
 - **录音只有一个槽**（`record.rs` 的 `Session { recorder, run, mode }`，存在 `AppState.session`）：
   2026-11-24 起采集器与识别会话是**同一个对象**，`register_session` 一次写、不留中间态。
+  - 三个启动命令通过 `AppState::begin_recording()` 占用启动标志并检查会话槽，持有 `RecordingStartGuard` 至登记成功或提前返回，由 `Drop` 释放一次。
   - **`stop_recording` 一次 `take`**：要么全拿到、要么全拿不到 —— 早先「先取采集器槽、再取会话槽」中间有窗口，
     取消插一脚就会两边都空、转写被丢掉。
   - **`finish` 的顺序只写在 `finish_recording` 一处**：先停采集、再让识别线程收尾（`Recorder::stop` 不取走队列里的采样，
