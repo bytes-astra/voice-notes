@@ -67,6 +67,22 @@ impl models::ProgressSink for EventSink {
     }
 }
 
+fn emit_segment(app: &AppHandle, session_id: u64, segment: asr::Segment) {
+    let _ = app.emit(
+        "stream:segment",
+        SegmentPayload {
+            session_id,
+            segment: segment.text,
+            start: segment.start,
+            end: segment.end,
+        },
+    );
+}
+
+fn emit_silent_hint(app: &AppHandle, session_id: u64) {
+    let _ = app.emit("record:silentHint", SilentHintPayload { session_id });
+}
+
 /// 把流式事件转成 UI 事件，并维护已定稿文本。
 struct StreamEmitter {
     app: AppHandle,
@@ -94,25 +110,12 @@ impl StreamEmitter {
                     if !self.discard.load(Ordering::Relaxed) {
                         emit_gap_notice(&self.app, &segment.text, Some(self.session_id));
                     }
-                    let _ = self.app.emit(
-                        "stream:segment",
-                        SegmentPayload {
-                            session_id: self.session_id,
-                            segment: segment.text,
-                            start: segment.start,
-                            end: segment.end,
-                        },
-                    );
+                    emit_segment(&self.app, self.session_id, segment);
                 }
                 StreamEvent::SilentHint => {
                     // VAD 持续没产出内容：提示用户，但识别/切句/时间轴都不动。
                     if !self.discard.load(Ordering::Relaxed) {
-                        let _ = self.app.emit(
-                            "record:silentHint",
-                            SilentHintPayload {
-                                session_id: self.session_id,
-                            },
-                        );
+                        emit_silent_hint(&self.app, self.session_id);
                     }
                 }
             }
@@ -764,20 +767,11 @@ async fn start_offline_recording(
                     }
                     match event {
                         OfflineEvent::SilentHint => {
-                            let _ = thread_app
-                                .emit("record:silentHint", SilentHintPayload { session_id });
+                            emit_silent_hint(&thread_app, session_id);
                         }
                         OfflineEvent::Segment(segment) => {
                             emit_gap_notice(&thread_app, &segment.text, Some(session_id));
-                            let _ = thread_app.emit(
-                                "stream:segment",
-                                SegmentPayload {
-                                    session_id,
-                                    segment: segment.text,
-                                    start: segment.start,
-                                    end: segment.end,
-                                },
-                            );
+                            emit_segment(&thread_app, session_id, segment);
                         }
                     }
                 },
@@ -1057,25 +1051,16 @@ async fn transcribe_file(
             .ok_or_else(|| code(ErrorCode::ModelVadMissing))?;
         let mut session = asr::OfflineSession::new(engine.clone(), vad)?;
 
-        let emit_segment = |segment: &asr::Segment| {
-            // 逐句记日志：出问题时能看出句子覆盖了哪段时间（录音路径同款）。
-            record::log_segment("文件识别出一句", segment);
-            let _ = thread_app.emit(
-                "stream:segment",
-                SegmentPayload {
-                    session_id,
-                    segment: segment.text.clone(),
-                    start: segment.start,
-                    end: segment.end,
-                },
-            );
+        let log_and_emit = |segment: asr::Segment| {
+            record::log_segment("文件识别出一句", &segment);
+            emit_segment(&thread_app, session_id, segment);
         };
 
         let decode_info = decode::decode_to_16k(std::path::Path::new(&path), |chunk| {
             for event in session.push(chunk) {
                 // 文件转写不是「录音中」，VAD 静默提示在此忽略（不弹录音提示）。
                 if let asr::OfflineEvent::Segment(segment) = event {
-                    emit_segment(&segment);
+                    log_and_emit(segment);
                 }
             }
             Ok(())
@@ -1091,7 +1076,7 @@ async fn transcribe_file(
 
         for event in session.finish() {
             if let asr::OfflineEvent::Segment(segment) = event {
-                emit_segment(&segment);
+                log_and_emit(segment);
             }
         }
 

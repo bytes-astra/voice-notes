@@ -307,6 +307,18 @@ fn to_real_time(segment: &asr::Segment, drops: &Drops) -> asr::Segment {
     }
 }
 
+/// 实时与收尾共用时间轴换算；调用方决定何时检查取消标志。
+fn offline_event_on_timeline(event: OfflineEvent, drops: &Drops, label: &str) -> OfflineEvent {
+    match event {
+        OfflineEvent::Segment(segment) => {
+            let segment = to_real_time(&segment, drops);
+            log_segment(label, &segment);
+            OfflineEvent::Segment(segment)
+        }
+        OfflineEvent::SilentHint => OfflineEvent::SilentHint,
+    }
+}
+
 /// 缺口标记的落点：缺口**终点**（丢掉的音频之后才开始识别）。
 ///
 /// 流式路径本来就是这样，整段原来落在缺口起点 —— 统一到终点。
@@ -394,22 +406,9 @@ where
             agc.process(&mut samples);
             fed_16k += samples.len();
             for event in session.push(&samples) {
-                match event {
-                    OfflineEvent::SilentHint => {
-                        // VAD 攒声超 60 s：提示用户「还没识别到内容」。技术细节只进日志。
-                        if !discarded() {
-                            emit(OfflineEvent::SilentHint);
-                        }
-                    }
-                    OfflineEvent::Segment(segment) => {
-                        // 实时事件也用真实录音时间轴 —— 否则同一个事件流里
-                        // 句子是「喂进去的时间轴」、缺口标记是真实时间轴，两套刻度混用。
-                        let segment = to_real_time(&segment, &drops);
-                        log_segment("识别出一句", &segment);
-                        if !discarded() {
-                            emit(OfflineEvent::Segment(segment));
-                        }
-                    }
+                let event = offline_event_on_timeline(event, &drops, "识别出一句");
+                if !discarded() {
+                    emit(event);
                 }
             }
         }
@@ -440,25 +439,11 @@ where
         if !samples.is_empty() {
             agc.process(&mut samples);
             for event in session.push(&samples) {
-                match event {
-                    OfflineEvent::SilentHint => emit(OfflineEvent::SilentHint),
-                    OfflineEvent::Segment(segment) => {
-                        let segment = to_real_time(&segment, &drops);
-                        log_segment("收尾识别出一句", &segment);
-                        emit(OfflineEvent::Segment(segment));
-                    }
-                }
+                emit(offline_event_on_timeline(event, &drops, "收尾识别出一句"));
             }
         }
         for event in session.finish() {
-            match event {
-                OfflineEvent::SilentHint => emit(OfflineEvent::SilentHint),
-                OfflineEvent::Segment(segment) => {
-                    let segment = to_real_time(&segment, &drops);
-                    log_segment("收尾识别出一句", &segment);
-                    emit(OfflineEvent::Segment(segment));
-                }
-            }
+            emit(offline_event_on_timeline(event, &drops, "收尾识别出一句"));
         }
     }
 
