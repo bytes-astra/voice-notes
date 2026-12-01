@@ -507,6 +507,9 @@ fn gated_audio_warning(label: &str, gated_seconds: f32, peak: f32) -> Option<Str
     ))
 }
 
+mod speech_gate;
+use speech_gate::SpeechGate;
+
 /// **本地**流式模式：边录音边喂流式识别器；每 60ms 取一次新采样，端点处提交一句。
 ///
 /// 与 `run_local_offline` 一样是**本地**推理（音频不出本机）——
@@ -535,17 +538,8 @@ where
         .and_then(|config| sherpa_onnx::VoiceActivityDetector::create(config, 60.0));
     // 电平自动增益：偏小的录音会被门控 VAD 整段丢掉（见 audio::Agc）。
     let mut agc = audio::Agc::new();
-    // 说话起点前留 0.4s，避免 VAD 起音延迟把字头切掉
-    let preroll_limit = (asr::SAMPLE_RATE as usize) / 5 * 2;
-    let mut preroll: Vec<f32> = Vec::new();
-    let mut preroll_end = 0usize;
-    let mut active = false;
-    // 识别跟不上时丢掉的音频，在结果里留个可见的缺口
+    let mut speech_gate = SpeechGate::new("流式");
     let mut gaps: Vec<asr::Segment> = Vec::new();
-    let mut last_voice = std::time::Instant::now();
-    // 门控窗口内被 VAD 判为非语音的累计时长与峰值（见 `gated_audio_warning`）。
-    let mut gated_seconds = 0.0f32;
-    let mut gated_peak = 0.0f32;
     while !stop.load(Ordering::Relaxed) && !discard.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(60));
         let new_audio = queue.take_new();
@@ -587,62 +581,17 @@ where
             continue;
         };
 
-        let detected = vad_is_speech(detector, &samples);
-        if detected {
-            last_voice = std::time::Instant::now();
-        }
-        let speaking = detected || last_voice.elapsed() < Duration::from_millis(700);
-
-        if speaking {
-            if !active {
-                active = true;
-                if !preroll.is_empty() && !discard.load(Ordering::Relaxed) {
-                    let events = session.push_at(&std::mem::take(&mut preroll), preroll_end);
-                    log_stream_events("流式识别出一句", &events);
-                    emit(events);
-                }
-            }
-            // 重新开始说话：门控窗口结束，统计清零（下一次从干净状态起算）。
-            gated_seconds = 0.0;
-            gated_peak = 0.0;
-            if !discard.load(Ordering::Relaxed) {
-                let events = session.push(&samples);
+        speech_gate.process(
+            &mut session,
+            &samples,
+            sample_end,
+            vad_is_speech(detector, &samples),
+            &discard,
+            |events| {
                 log_stream_events("流式识别出一句", &events);
                 emit(events);
-            }
-        } else {
-            if active {
-                active = false;
-                // 静音开始：立刻收尾当前句子，避免模型在噪声上继续编。
-                if !discard.load(Ordering::Relaxed) {
-                    let events = session.force_end();
-                    log_stream_events("流式识别出一句", &events);
-                    emit(events);
-                }
-            }
-            // VAD 判成非语音：这段音频**没有进识别器**（只有最近 0.4s 留在
-            // preroll 里等下一次起音）。整段模式的同类情形有告警，这条路上
-            // 原本一条日志都没有 —— 用户看到「一直没有输出」，日志里也查不到。
-            gated_seconds += samples.len() as f32 / asr::SAMPLE_RATE as f32;
-            gated_peak = gated_peak.max(samples.iter().fold(0.0f32, |a, b| a.max(b.abs())));
-            if gated_seconds >= asr::NO_SEGMENT_WARN_SECONDS {
-                if let Some(message) = gated_audio_warning("流式", gated_seconds, gated_peak) {
-                    log::warn(message);
-                    // 技术细节留在日志；界面只要一条中性提示（前端去重，不会 10 s 刷屏）。
-                    if !discard.load(Ordering::Relaxed) {
-                        emit(vec![StreamEvent::SilentHint]);
-                    }
-                }
-                gated_seconds = 0.0;
-                gated_peak = 0.0;
-            }
-            preroll.extend_from_slice(&samples);
-            preroll_end = sample_end;
-            let excess = preroll.len().saturating_sub(preroll_limit);
-            if excess > 0 {
-                preroll.drain(..excess);
-            }
-        }
+            },
+        );
     }
 
     // 取消录音：不冲尾巴、不出字。
@@ -759,17 +708,8 @@ where
     };
     // 电平自动增益：偏小的录音会被 VAD 整段当非语音丢掉（见 audio::Agc）。
     let mut agc = audio::Agc::new();
-    // 说话起点前留 0.4s，避免 VAD 起音延迟把字头切掉
-    let preroll_limit = (asr::SAMPLE_RATE as usize) / 5 * 2;
-    let mut preroll: Vec<f32> = Vec::new();
-    let mut preroll_end = 0usize;
-    let mut active = false;
-    // 采集跟不上时丢掉的音频，在结果里留个可见的缺口
+    let mut speech_gate = SpeechGate::new("云端");
     let mut gaps: Vec<asr::Segment> = Vec::new();
-    let mut last_voice = std::time::Instant::now();
-    // 门控窗口内被 VAD 判为非语音的累计时长与峰值（见 `gated_audio_warning`）。
-    let mut gated_seconds = 0.0f32;
-    let mut gated_peak = 0.0f32;
     while !stop.load(Ordering::Relaxed) && !discard.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(60));
         let new_audio = queue.take_new();
@@ -840,60 +780,17 @@ where
             continue;
         };
 
-        let detected = vad_is_speech(detector, &samples);
-        if detected {
-            last_voice = std::time::Instant::now();
-        }
-        let speaking = detected || last_voice.elapsed() < Duration::from_millis(700);
-
-        if speaking {
-            if !active {
-                active = true;
-                if !preroll.is_empty() && !discard.load(Ordering::Relaxed) {
-                    let events = session.push_at(&std::mem::take(&mut preroll), preroll_end);
-                    log_stream_events("云端识别出一句", &events);
-                    emit(events);
-                }
-            }
-            // 重新开始说话：门控窗口结束，统计清零。
-            gated_seconds = 0.0;
-            gated_peak = 0.0;
-            if !discard.load(Ordering::Relaxed) {
-                let events = session.push(&samples);
+        speech_gate.process(
+            &mut session,
+            &samples,
+            sample_end,
+            vad_is_speech(detector, &samples),
+            &discard,
+            |events| {
                 log_stream_events("云端识别出一句", &events);
                 emit(events);
-            }
-        } else {
-            if active {
-                active = false;
-                // 静音开始：立刻收尾当前句子（客户端提交，服务端回一条结果）。
-                if !discard.load(Ordering::Relaxed) {
-                    let events = session.force_end();
-                    log_stream_events("云端识别出一句", &events);
-                    emit(events);
-                }
-            }
-            // VAD 判成非语音：这段音频没有送进云端会话（只有最近 0.4s 留在 preroll
-            // 等下一次起音）。与本地流式同一条告警，label 区分路径。
-            gated_seconds += samples.len() as f32 / asr::SAMPLE_RATE as f32;
-            gated_peak = gated_peak.max(samples.iter().fold(0.0f32, |a, b| a.max(b.abs())));
-            if gated_seconds >= asr::NO_SEGMENT_WARN_SECONDS {
-                if let Some(message) = gated_audio_warning("云端", gated_seconds, gated_peak) {
-                    log::warn(message);
-                    if !discard.load(Ordering::Relaxed) {
-                        emit(vec![StreamEvent::SilentHint]);
-                    }
-                }
-                gated_seconds = 0.0;
-                gated_peak = 0.0;
-            }
-            preroll.extend_from_slice(&samples);
-            preroll_end = sample_end;
-            let excess = preroll.len().saturating_sub(preroll_limit);
-            if excess > 0 {
-                preroll.drain(..excess);
-            }
-        }
+            },
+        );
     }
 
     // 取消录音：不冲尾巴、不出字。
