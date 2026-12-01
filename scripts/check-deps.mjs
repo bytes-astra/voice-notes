@@ -3,7 +3,7 @@
 // 运行：npm run check:deps
 //
 // 链（AGENTS.md「核心架构与原则」）：
-//   icons → core/tauri → theme/export → history → result → status → recorder → files/events → app
+//   icons → core/tauri → theme/export → history/cloud-profiles → result → status → recorder → files/events → app
 //
 // 规则一：一条 import 边的目标层必须「不晚于」来源层 —— 同层可以（core ↔ tauri 是平级），
 // 指向更早的层是正常的（谁都能引 core），指向更晚的层就是「反了」。
@@ -29,7 +29,7 @@ const LAYERS = [
   ['icons'],
   ['core', 'tauri'],
   ['theme', 'export'],
-  ['history'],
+  ['history', 'cloud-profiles'],
   ['result'],
   ['status'],
   ['recorder'],

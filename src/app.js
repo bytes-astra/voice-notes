@@ -8,15 +8,14 @@ import { getCurrentWindow, getCurrentWebview, invoke, logEvent } from './tauri.j
 import { renderHistory, saveHistory, setHistoryLoadHandler } from './history.js'
 import { clearResult, relocalizeResult, renderResultActions, showTranscript } from './result.js'
 import {
-  clearCloudProfileKey, closeCloudEditor, downloadModel, downloadStreamingModel, loadDevices,
-  cloudProviderItems, localeItems, pickModelDir, refreshSelectItems, refreshStatus, renderLang, renderStatus,
-  cloudProviderChanged, deleteCloudProfile, openCloudEditor, saveCloudProfile,
-  setActiveCloudProfile, setMode, setSelects, warmUp,
+  downloadModel, downloadStreamingModel, loadDevices, localeItems, pickModelDir,
+  refreshSelectItems, refreshStatus, renderLang, renderStatus, setMode, setSelects, warmUp,
 } from './status.js'
+import { initCloudProfiles } from './cloud-profiles.js'
 import {
   buildWave, cancelRecording, renderHint, renderMicLabel, startRecording, stopRecording,
 } from './recorder.js'
-import { checkIcon, clearIcon, closeIcon, sidebarToggleIcon } from './icons.js'
+import { sidebarToggleIcon } from './icons.js'
 import { openOutputDir, pickAndTranscribeFile, pickOutputDir, transcribeFilePath } from './files.js'
 import { listenEvents } from './events.js'
 import { copyText, saveText } from './export.js'
@@ -26,7 +25,6 @@ import {
 } from './theme.js'
 
 let deviceSelect = null
-let cloudProviderSelect = null
 let localeSelect = null
 // 界面语言是否已经初始化过：第一次 applyLocale 是启动时的初始化，不算「切换」。
 let localeReady = false
@@ -256,55 +254,10 @@ export function bindUI() {
     }
   })
 
-  // 图标按钮：SVG 只在 icons.js 里写一份（HTML 里只放空按钮 + 可访问名称）。
-  els.cloudSave.innerHTML = checkIcon()
-  els.cloudCancel.innerHTML = closeIcon()
-  // 清除凭据用橡皮擦（抹掉）：跟垃圾桶（删掉整条配置）分开。
-  els.cloudClearKey.innerHTML = clearIcon()
-  els.cloudSave.addEventListener('click', () => void saveCloudProfile())
-  els.cloudCancel.addEventListener('click', () => closeCloudEditor())
-  els.cloudClearKey.addEventListener('click', () => void clearCloudProfileKey())
-  els.cloudAdd.addEventListener('click', () => openCloudEditor(null))
   // 折叠 / 展开侧边栏。
   document.getElementById('sidebar-toggle')?.addEventListener('click', () => {
     setSidebarCollapsed(!sidebarCollapsed())
   })
-  // 列表里的三个动作：设为使用中 / 编辑 / 删除。
-  // 「设为使用中」绑在整行上（点空白处也行）—— 事件委托取**最近**的
-  // [data-action]：点在编辑/删除上就是那两个动作，不会顺带切换使用中。
-  //
-  // **mousedown 要拦下，但只拦「点击目标本身不可聚焦」的情形**：
-  // 行内的名称 / 明细是按钮里的不可聚焦 div，mousedown 的默认行为会把
-  // 焦点移到**点击目标**上 —— 那个目标不可聚焦，焦点就掉到 body
-  // （WebKit 实测），键盘用户下一次 Tab 得从头开始。
-  //
-  // 判据是**点击目标**（event.target）而不是 action 元素：名称 div 的
-  // 最近 action 祖先是 body 按钮（可聚焦），但**点击目标本身**是那个 div ——
-  // 拦的是后者。点在按钮自己身上（编辑 / 删除图标）不拦：
-  // 按钮该有的鼠标焦点不能被挡掉（原生对话框关掉后焦点才有落点）。
-  els.cloudProfiles.addEventListener('mousedown', (event) => {
-    const target = event.target
-    if (!target || !target.closest?.('[data-action]')) return
-    const tag = target.tagName
-    if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-    event.preventDefault()
-  })
-  els.cloudProfiles.addEventListener('click', (event) => {
-    const target = event.target.closest('[data-action]')
-    if (!target) return
-    const row = target.closest('[data-profile-id]')
-    const id = row?.dataset.profileId
-    if (!id) return
-    if (target.dataset.action === 'activate') {
-      void setActiveCloudProfile(id)
-    } else if (target.dataset.action === 'edit') {
-      const profile = state.status?.cloudProfiles?.find((item) => item.id === id)
-      openCloudEditor(profile || null)
-    } else if (target.dataset.action === 'delete') {
-      void deleteCloudProfile(id)
-    }
-  })
-
   els.hotwordsSave.addEventListener('click', async () => {
     const hotwords = els.hotwordsInput.value
       .split('\n')
@@ -369,17 +322,6 @@ export function bindUI() {
     onChange: (value) => applyLocale(value),
   })
   localeSelect.setItems(localeItems(), localStorage.getItem(LOCALE_KEY) || 'system')
-  cloudProviderSelect = UISelect.create(els.cloudProviderSelect, {
-    onChange: (value) => {
-      // 换服务 = 换一套配置含义（地址 / 凭据 / 模型不能跨家沿用）。
-      // 列表里每家是**独立的一条连接**，切走不影响别人的配置；这里只改
-      // **正在编辑的这条**：清掉上一家的地址 / 模型 / 输入框里的密钥，
-      // 并换模型候选项（火山的候选项是资源标识，别家是模型名）。
-      // 只有**新增**连接能换服务商：已有连接的服务商是只读的（删除重加才能换）。
-      cloudProviderChanged(value)
-    },
-  })
-  cloudProviderSelect.setItems(cloudProviderItems(), state.status?.cloudProvider || 'realtime')
   deviceSelect = UISelect.create(els.deviceSelect, {
     // 列设备会触发 macOS 的麦克风权限弹窗，所以只在用户打开下拉框时才列
     onBeforeOpen: loadDevices,
@@ -399,7 +341,11 @@ export function bindUI() {
     [{ value: savedDevice, label: savedDevice || t('record.deviceDefault') }],
     savedDevice,
   )
-  setSelects(deviceSelect, localeSelect, cloudProviderSelect)
+  setSelects(deviceSelect, localeSelect)
+  initCloudProfiles((status) => {
+    state.status = status
+    renderStatus()
+  })
   els.pickFileBtn?.addEventListener('click', () => void pickAndTranscribeFile())
 
   document.addEventListener('keydown', (event) => {
