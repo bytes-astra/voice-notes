@@ -201,12 +201,15 @@ fn fast_path_returns_engine_when_lock_is_free() {
 #[test]
 fn recording_start_reserves_lock_and_resets_on_drop() {
     let state = AppState::new(Settings::default());
-    assert!(!state.recording_starting.swap(true, Ordering::SeqCst));
     {
-        let _starting = RecordingStartGuard(&state.recording_starting);
+        let _starting = state.begin_recording().unwrap();
+        assert_eq!(
+            state.begin_recording().err(),
+            Some(code(ErrorCode::RecordAlreadyRecording))
+        );
         assert!(state.recording_starting.load(Ordering::SeqCst));
     }
-    assert!(!state.recording_starting.load(Ordering::SeqCst));
+    assert!(state.begin_recording().is_ok());
 }
 
 #[test]

@@ -51,15 +51,9 @@ pub struct AppState {
     pub downloading_streaming: Arc<AtomicBool>,
 }
 
-pub struct RecordingStartGuard<'a>(pub &'a AtomicBool);
+pub struct RecordingStartGuard<'a>(&'a AtomicBool);
 
 pub struct DownloadFlagGuard(Arc<AtomicBool>);
-
-impl RecordingStartGuard<'_> {
-    pub fn release(self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
 
 impl Drop for RecordingStartGuard<'_> {
     fn drop(&mut self) {
@@ -80,6 +74,23 @@ impl Drop for DownloadFlagGuard {
 }
 
 impl AppState {
+    /// 先占启动标志，再查会话槽；登记完成或提前返回时由 Drop 释放。
+    pub fn begin_recording(&self) -> Result<RecordingStartGuard<'_>, String> {
+        if self.recording_starting.swap(true, Ordering::SeqCst) {
+            return Err(code(ErrorCode::RecordAlreadyRecording));
+        }
+        let guard = RecordingStartGuard(&self.recording_starting);
+        if self
+            .session
+            .lock()
+            .map_err(|_| code(ErrorCode::ErrorRecordState))?
+            .is_some()
+        {
+            return Err(code(ErrorCode::RecordAlreadyRecording));
+        }
+        Ok(guard)
+    }
+
     pub fn new(settings: Settings) -> Self {
         Self {
             settings: Arc::new(Mutex::new(settings)),

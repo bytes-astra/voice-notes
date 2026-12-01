@@ -21,11 +21,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use asr::{OfflineEvent, StreamEvent, Transcript};
 use audio::AudioErrorPayload;
+use engine::DownloadFlagGuard;
 use engine::{
     ensure_punctuation, ensure_streaming_engine, load_engine, output_dir, persist, status_of,
     AppState, Status,
 };
-use engine::{DownloadFlagGuard, RecordingStartGuard};
 use error_code::{code, code_detail, ErrorCode};
 use log::on_off;
 // install_menu 只在 macOS 存在（menu.rs 里是 cfg 掉的），import 也要跟着 cfg，
@@ -624,19 +624,7 @@ async fn start_streaming_recording(
     state: State<'_, AppState>,
     session_id: u64,
 ) -> Result<u64, String> {
-    if state.recording_starting.swap(true, Ordering::SeqCst) {
-        return Err(code(ErrorCode::RecordAlreadyRecording));
-    }
-    let starting = RecordingStartGuard(&state.recording_starting);
-    {
-        let slot = state
-            .session
-            .lock()
-            .map_err(|_| code(ErrorCode::ErrorRecordState))?;
-        if slot.is_some() {
-            return Err(code(ErrorCode::RecordAlreadyRecording));
-        }
-    }
+    let _starting = state.begin_recording()?;
     let settings = state.settings();
     let device_label = settings
         .input_device
@@ -707,7 +695,6 @@ async fn start_streaming_recording(
         discard.store(true, Ordering::SeqCst);
         return Err(slot_error_code(error, "streaming"));
     }
-    starting.release();
     Ok(session_id)
 }
 
@@ -718,19 +705,7 @@ async fn start_offline_recording(
     state: State<'_, AppState>,
     session_id: u64,
 ) -> Result<u64, String> {
-    if state.recording_starting.swap(true, Ordering::SeqCst) {
-        return Err(code(ErrorCode::RecordAlreadyRecording));
-    }
-    let starting = RecordingStartGuard(&state.recording_starting);
-    {
-        let slot = state
-            .session
-            .lock()
-            .map_err(|_| code(ErrorCode::ErrorRecordState))?;
-        if slot.is_some() {
-            return Err(code(ErrorCode::RecordAlreadyRecording));
-        }
-    }
+    let _starting = state.begin_recording()?;
     let settings = state.settings();
     let device_label = settings
         .input_device
@@ -824,7 +799,6 @@ async fn start_offline_recording(
         discard.store(true, Ordering::SeqCst);
         return Err(slot_error_code(error, "offline"));
     }
-    starting.release();
     Ok(session_id)
 }
 
@@ -835,19 +809,7 @@ async fn start_cloud_recording(
     state: State<'_, AppState>,
     session_id: u64,
 ) -> Result<u64, String> {
-    if state.recording_starting.swap(true, Ordering::SeqCst) {
-        return Err(code(ErrorCode::RecordAlreadyRecording));
-    }
-    let starting = RecordingStartGuard(&state.recording_starting);
-    {
-        let slot = state
-            .session
-            .lock()
-            .map_err(|_| code(ErrorCode::ErrorRecordState))?;
-        if slot.is_some() {
-            return Err(code(ErrorCode::RecordAlreadyRecording));
-        }
-    }
+    let _starting = state.begin_recording()?;
     let settings = state.settings();
     let device_label = settings
         .input_device
@@ -969,7 +931,6 @@ async fn start_cloud_recording(
         discard.store(true, Ordering::SeqCst);
         return Err(slot_error_code(error, "cloud"));
     }
-    starting.release();
     Ok(session_id)
 }
 
