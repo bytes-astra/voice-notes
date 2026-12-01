@@ -380,7 +380,7 @@ cargo test --lib server_endpoint_offset -- --nocapture --test-threads=1
 Playwright + 假 `window.__TAURI__`，不需要真应用：
 
 ```bash
-npm run check:ui     # 239 项检查
+npm run check:ui     # WebKit 交互检查，含云端连接保存重试与键盘焦点
 npm run shots        # 重出 README 10 张截图
 ```
 
