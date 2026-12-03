@@ -327,8 +327,19 @@ pub fn status_of(app: &AppHandle, state: &AppState) -> Status {
 }
 
 pub fn persist(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let settings = state.settings();
+    let settings = settings_for_persist(state)?;
     settings::save(app, &settings)
+}
+
+/// 落盘前取设置：锁中毒时**不能**退回默认值 —— 读路径 `settings()` 的
+/// `unwrap_or_default` 一旦写进 `settings.json`，云端连接 / 凭据 / 热词 /
+/// 模型目录会一次性全丢。
+fn settings_for_persist(state: &AppState) -> Result<Settings, String> {
+    state
+        .settings
+        .lock()
+        .map(|settings| settings.clone())
+        .map_err(|_| code(ErrorCode::ErrorSettingsState))
 }
 
 /// 把加载结果映射成引擎状态事件：成功 ready，失败 error。

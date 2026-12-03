@@ -212,6 +212,23 @@ fn recording_start_reserves_lock_and_resets_on_drop() {
     assert!(state.begin_recording().is_ok());
 }
 
+/// 设置锁中毒时 `persist` 必须拒绝落盘：退回默认设置会把用户的云端连接 /
+/// 凭据 / 热词 / 模型目录一次性冲掉。
+#[test]
+fn poisoned_settings_lock_refuses_to_persist() {
+    let state = AppState::new(Settings::default());
+    let settings = state.settings.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = settings.lock().unwrap();
+        panic!("持锁期间 panic → 锁中毒");
+    })
+    .join();
+    assert_eq!(
+        settings_for_persist(&state).err(),
+        Some(code(ErrorCode::ErrorSettingsState))
+    );
+}
+
 #[test]
 fn download_guard_resets_on_early_return() {
     let state = AppState::new(Settings::default());
