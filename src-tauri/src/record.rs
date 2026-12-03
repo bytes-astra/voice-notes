@@ -23,6 +23,21 @@ use sherpa_onnx::LinearResampler;
 
 use crate::audio;
 use crate::log;
+
+/// 空结果：取消录音 / 前置条件不满足时返回。
+///
+/// 三处「一个字都没有」的返回收成一处 —— 加字段时只改这里，不会漏掉某条路径。
+fn empty_transcript(warning: Option<String>) -> Transcript {
+    Transcript {
+        text: String::new(),
+        segments: Vec::new(),
+        duration_seconds: 0.0,
+        elapsed_ms: 0,
+        language: "zh-en".into(),
+        warning,
+    }
+}
+
 pub struct RecordingRun {
     pub stop: Arc<AtomicBool>,
     /// 取消录音：收尾时不再产出文本（结果框里不该冒出被取消的内容）。
@@ -596,14 +611,7 @@ where
 
     // 取消录音：不冲尾巴、不出字。
     if discard.load(Ordering::Relaxed) {
-        return Transcript {
-            text: String::new(),
-            segments: Vec::new(),
-            duration_seconds: 0.0,
-            elapsed_ms: 0,
-            language: "zh-en".into(),
-            warning: None,
-        };
+        return empty_transcript(None);
     }
 
     // 收尾：把剩余采样和重采样器内部缓冲一起冲出去
@@ -696,14 +704,7 @@ where
             // 启动阶段已校验过（lib.rs 的 `vad_precondition`）；到这里说明前提
             // 被破坏 —— 不能带着「不门控也不提交」的配置开录。
             log::error(format!("云端录音前置条件不满足：{error}"));
-            return Transcript {
-                text: String::new(),
-                segments: Vec::new(),
-                duration_seconds: 0.0,
-                elapsed_ms: 0,
-                language: "zh-en".into(),
-                warning: Some(error),
-            };
+            return empty_transcript(Some(error));
         }
     };
     // 电平自动增益：偏小的录音会被 VAD 整段当非语音丢掉（见 audio::Agc）。
@@ -795,14 +796,7 @@ where
 
     // 取消录音：不冲尾巴、不出字。
     if discard.load(Ordering::Relaxed) {
-        return Transcript {
-            text: String::new(),
-            segments: Vec::new(),
-            duration_seconds: 0.0,
-            elapsed_ms: 0,
-            language: "zh-en".into(),
-            warning: None,
-        };
+        return empty_transcript(None);
     }
 
     // 收尾：把剩余采样和重采样器内部缓冲一起冲出去
