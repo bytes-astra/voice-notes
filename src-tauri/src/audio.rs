@@ -646,17 +646,16 @@ fn build_stream(
 
 /// 按名字挑一个输入设备；挑不到就退回系统默认（和设置页的语义一致）。
 fn find_device(host: &cpal::Host, wanted: Option<&str>) -> Result<cpal::Device, String> {
-    let available: Vec<String> = list_input_devices()
-        .into_iter()
-        .map(|device| device.name)
+    // 只枚举一遍：枚举设备不是免费的，起录不该付两遍。
+    let devices: Vec<cpal::Device> = host.input_devices().ok().into_iter().flatten().collect();
+    let available: Vec<String> = devices
+        .iter()
+        .filter_map(|device| device.name().ok())
         .collect();
     match pick_device_name(wanted, &available) {
-        Some(name) => host
-            .input_devices()
-            .ok()
-            .and_then(|mut devices| {
-                devices.find(|device| device.name().map(|n| n == name).unwrap_or(false))
-            })
+        Some(name) => devices
+            .into_iter()
+            .find(|device| device.name().map(|n| n == name).unwrap_or(false))
             .ok_or_else(|| code_detail(ErrorCode::RecordDeviceNotFound, name)),
         None => host
             .default_input_device()
