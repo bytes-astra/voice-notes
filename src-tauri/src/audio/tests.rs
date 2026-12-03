@@ -77,6 +77,27 @@ fn gap_marker_is_a_placeholder() {
     assert_eq!(gap_marker(1, 48_000), "[[gap:1]]"); // 不足 1 秒也算 1 秒
 }
 
+/// `ends_with_gap_marker` 决定 `join_segments` 拼段时要不要加空格，判错就会在
+/// 缺口前后多出空格或把句尾的 `]]` 当成缺口。它有 `]]` 前置快路径（`audio.rs`），
+/// 规则本身要有断言盯着：必须是完整占位符、整段落在结尾、中间只能是数字。
+#[test]
+fn ends_with_gap_marker_requires_a_complete_marker_at_the_end() {
+    assert!(ends_with_gap_marker("[[gap:3]]"));
+    assert!(ends_with_gap_marker("[[gap:12]]"));
+    // 累积文本里前一个缺口后面又拼了一个：只看结尾这一个
+    assert!(ends_with_gap_marker("[[gap:3]][[gap:4]]"));
+    // 结尾不是 `]]` → 快路径直接挡掉
+    assert!(!ends_with_gap_marker("[[gap:3]]x"));
+    assert!(!ends_with_gap_marker("[[gap:3]] "));
+    // 过了快路径、但不是占位符 / 数字为空
+    assert!(!ends_with_gap_marker("abc]]"));
+    assert!(!ends_with_gap_marker("[[gap:]]"));
+    assert!(!ends_with_gap_marker(""));
+
+    assert!(is_gap_marker("[[gap:3]]"));
+    assert!(!is_gap_marker("x[[gap:3]]"));
+}
+
 #[test]
 fn default_input_is_usable() {
     // CI runner 的虚拟声卡可能列得出来、读配置却失败，别让宿主环境卡住构建。

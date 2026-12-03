@@ -769,6 +769,12 @@ pub fn gap_marker_seconds(text: &str) -> Option<u32> {
 ///
 /// 前端是 `/\[\[gap:\d+\]\]$/`：占位符必须整段落在结尾，中间只能是数字。
 pub fn ends_with_gap_marker(text: &str) -> bool {
+    // 结尾不是 `]]` 就一定不是完整占位符（下面要求那个 `]]` 正好落在末尾）→ 先
+    // O(1) 挡掉再做 rfind。`join_segments` 每拼一段都调一次，没有缺口时原来要把
+    // 整段已拼文本扫一遍，长会话下是 O(n²)。
+    if !text.ends_with("]]") {
+        return false;
+    }
     let prefix = crate::audio::GAP_MARKER_PREFIX;
     let Some(start) = text.rfind(prefix) else {
         return false;
