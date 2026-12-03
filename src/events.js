@@ -15,6 +15,13 @@ function errorMessage(message) {
   return message ? fmtError(message) : modelBadgeText('error')
 }
 
+// 下载进度的阶段文案 / 镜像来源：整段与流式两个面板各用一次，规则相同 —— 收在
+// 这里，改一处不会漏另一处（`t()` 在事件到达时才求值，切语言后自然跟着变）。
+const progressLabel = (phase) =>
+  ({ downloading: t('progress.downloading'), verifying: t('progress.verifying'), connecting: t('progress.connecting'), complete: t('progress.complete') })[phase] || t('progress.downloading')
+const progressHost = (source) =>
+  source?.startsWith('http') ? new URL(source).host : source === 'cache' ? t('progress.cache') : ''
+
 export async function listenEvents() {
   await listen('audio:level', (event) => {
     const payload = event.payload || {}
@@ -62,17 +69,16 @@ export async function listenEvents() {
     if (progress.kind === 'streaming') {
       els.streamProgress.classList.remove('hidden')
       setStreamProgress(progress.done || 0, progress.total || 0)
-      const label =
-        { downloading: t('progress.downloading'), verifying: t('progress.verifying'), connecting: t('progress.connecting'), complete: t('progress.complete') }[progress.phase] || t('progress.downloading')
-      const host = progress.source?.startsWith('http') ? new URL(progress.source).host : progress.source === 'cache' ? t('progress.cache') : ''
+      const label = progressLabel(progress.phase)
+      const host = progressHost(progress.source)
       els.streamProgressText.textContent = `${label} ${progress.resource} · ${fmtBytes(progress.done || 0)} / ${fmtBytes(progress.total || 0)}${host ? ` · ${host}` : ''}`
       return
     }
     if (!state.downloading && progress.phase !== 'verifying') return
     els.setupProgress.classList.remove('hidden')
     setProgress(progress.done || 0, progress.total || 0)
-    const label = { downloading: t('progress.downloading'), verifying: t('progress.verifying'), connecting: t('progress.connecting'), complete: t('progress.complete') }[progress.phase] || t('progress.downloading')
-    const host = progress.source?.startsWith('http') ? new URL(progress.source).host : progress.source === 'cache' ? t('progress.cache') : ''
+    const label = progressLabel(progress.phase)
+    const host = progressHost(progress.source)
     els.setupText.textContent = `${label} ${progress.resource}${progress.phase === 'downloading' ? ` · ${fmtBytes(progress.done)} / ${fmtBytes(progress.total)}` : ''}${host ? ` · ${host}` : ''}`
     // 下载失败的提示由命令本身的错误给出（status.js 的 runDownload 会弹「下载失败」）。
     // 这里不再拿进度事件里的 message 弹 toast —— 那是技术细节（镜像地址 / HTTP 状态），
