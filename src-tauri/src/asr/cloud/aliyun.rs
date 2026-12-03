@@ -29,6 +29,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::send_control;
 use super::{
     sanitize, Capabilities, CloudEvent, CloudProvider, EndpointKind, PartialSemantics, SendOutcome,
 };
@@ -287,30 +288,6 @@ impl CloudProvider for AliyunProvider {
             Err(_) => Err(self
                 .take_background_error()
                 .unwrap_or_else(|| crate::code(ErrorCode::CloudTimeout))),
-        }
-    }
-}
-
-/// 控制帧（残包 / 收尾命令）的有界等待。
-fn send_control(
-    commands: &tokio_mpsc::Sender<Command>,
-    mut command: Command,
-    timeout: Duration,
-) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match commands.try_send(command) {
-            Ok(()) => return Ok(()),
-            Err(tokio_mpsc::error::TrySendError::Full(returned)) => {
-                command = returned;
-                if std::time::Instant::now() >= deadline {
-                    return Err(crate::code(ErrorCode::CloudSendFailed));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(tokio_mpsc::error::TrySendError::Closed(_)) => {
-                return Err(crate::code(ErrorCode::CloudDisconnected));
-            }
         }
     }
 }

@@ -34,6 +34,36 @@ mod quality;
 /// 句标识：协议给的句子 id。没有 id 的协议（服务端断句族）用 `None`。
 pub type SentenceId = Option<String>;
 
+/// 把控制帧送进上传队列：满了就**有界**等一会儿，不丢帧也不无限阻塞。
+///
+/// 音频帧（`send_audio`）满了可以直接丢并记缺口；控制帧（commit / finish /
+/// 残包）丢不起 —— 丢一次 commit 就少一条 final，丢一次 finish 就少最后一句。
+/// 但 socket 卡死时上传队列永远排不进去，所以等满 `timeout` 就按发送失败返回。
+///
+/// 三个 provider 的控制帧类型各不相同，逻辑逐字相同 —— 收在这里一份。
+fn send_control<T>(
+    commands: &tokio::sync::mpsc::Sender<T>,
+    mut command: T,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match commands.try_send(command) {
+            Ok(()) => return Ok(()),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(returned)) => {
+                command = returned;
+                if std::time::Instant::now() >= deadline {
+                    return Err(crate::code(ErrorCode::CloudSendFailed));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                return Err(crate::code(ErrorCode::CloudDisconnected));
+            }
+        }
+    }
+}
+
 /// 一次音频发送的结果。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SendOutcome {

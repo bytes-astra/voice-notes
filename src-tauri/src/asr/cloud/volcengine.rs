@@ -23,6 +23,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::send_control;
 use super::{
     partial::{PartialAccumulator, PartialUpdate},
     sanitize, Capabilities, CloudEvent, CloudProvider, EndpointKind, PartialSemantics, SendOutcome,
@@ -575,33 +576,6 @@ fn map_error_code(code: u32, message: &str, api_key: &str) -> String {
             format!("{code}: {message}"),
             Some(api_key),
         ),
-    }
-}
-
-/// 控制帧（音频残包 / 收尾命令）的有界等待。
-///
-/// 控制帧不能因为队列满就丢 —— 丢了残包就少一段音频，丢了收尾命令就等不到
-/// 最后一句。但 socket 卡死时也不能无限等：等满上限就报发送失败。
-fn send_control(
-    commands: &tokio_mpsc::Sender<Command>,
-    mut command: Command,
-    timeout: Duration,
-) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match commands.try_send(command) {
-            Ok(()) => return Ok(()),
-            Err(tokio_mpsc::error::TrySendError::Full(returned)) => {
-                command = returned;
-                if std::time::Instant::now() >= deadline {
-                    return Err(crate::code(ErrorCode::CloudSendFailed));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(tokio_mpsc::error::TrySendError::Closed(_)) => {
-                return Err(crate::code(ErrorCode::CloudDisconnected));
-            }
-        }
     }
 }
 

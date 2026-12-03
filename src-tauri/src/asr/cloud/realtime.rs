@@ -32,6 +32,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::partial::{self, PartialUpdate};
+use super::send_control;
 use super::{
     sanitize, Capabilities, CloudEvent, CloudProvider, EndpointKind, PartialSemantics, SendOutcome,
 };
@@ -205,34 +206,6 @@ impl CloudProvider for RealtimeProvider {
     /// 是固有方法 `take_background_error`，不是 trait 的同名方法）。
     fn take_error(&mut self) -> Option<String> {
         self.take_background_error()
-    }
-}
-
-/// 把控制帧送进上传队列：满了就**有界**等一会儿，不丢帧也不无限阻塞。
-///
-/// 音频帧（`send_audio`）满了可以直接丢并记缺口；commit / finish 丢不起 ——
-/// 丢一次 commit 就少一条 final，丢一次 finish 就少最后一句。但 socket 卡死
-/// 时上传队列永远排不进去，所以等满 `timeout` 就按发送失败返回。
-fn send_control(
-    commands: &tokio_mpsc::Sender<Command>,
-    mut command: Command,
-    timeout: Duration,
-) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match commands.try_send(command) {
-            Ok(()) => return Ok(()),
-            Err(tokio_mpsc::error::TrySendError::Full(returned)) => {
-                command = returned;
-                if std::time::Instant::now() >= deadline {
-                    return Err(crate::code(ErrorCode::CloudSendFailed));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(tokio_mpsc::error::TrySendError::Closed(_)) => {
-                return Err(crate::code(ErrorCode::CloudDisconnected));
-            }
-        }
     }
 }
 
