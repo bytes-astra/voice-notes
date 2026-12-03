@@ -268,9 +268,12 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 
 `record::offline_event_on_timeline` 统一处理常规 `push`、尾包 `push` 和 `finish` 的 `OfflineEvent`。调用处保留各阶段的 `discard` 检查；`lib.rs` 统一构造 segment 和 silent hint 载荷，录音缺口提示仍先于 segment，文件转写只转发 segment。带模型的离线尾包和缺口测试通过。
 
+> 口径修订（2026-12-01，Hugh 决定改口径）：5 处重复收成**每层一处**（`record.rs` 时间轴换算、`lib.rs` 事件路由）即计达标。
+> 原验证行「新增事件变体只改一处就能编译过」**不适用** —— 满足它需要变体自带时间轴/路由行为，与现有分层冲突。
+
 ### BL-20 · 大文件按职责拆分（云端连接 UI 已完成，测试文件待评估）
 
-- 2026-12-01：`src/cloud-profiles.js` 集中管理 provider、草稿、列表行、事件绑定与焦点。`app.js` 初始化时传入状态更新回调，`status.js` 重绘时传入当前 `Status`。`check:deps`、`check:contract` 和 WebKit 251/251 通过。
+- 2026-12-01：`src/cloud-profiles.js` 集中管理 provider、草稿、列表行、事件绑定与焦点。`app.js` 初始化时传入状态更新回调，`status.js` 重绘时传入当前 `Status`。`check:deps`、`check:contract` 和 WebKit 251/251 通过（验证口径里的 239/239 是登记时的条数，251 是 2026-12-01 云端连接编辑修复批（RC-K19/K20）加检查项后的条数，不是丢测试）。
 - 待评估：`src-tauri/src/asr/cloud/tests.rs` 的测试组织。可按测试覆盖的会话行为与 provider 职责分组。
 
 ## 第三档：中期升级
