@@ -635,6 +635,22 @@ impl CloudStreamingSession {
         }
     }
 
+    /// 记一批没送出去的采样（起点与数量都是 16 kHz 采样数）。
+    ///
+    /// **连续丢包并成一条**：网络持续背压时每一批都会丢一点，逐条上报会刷出
+    /// 几百个 `[[gap:1]]`，而且每条都声称丢了 1 秒（累计时长自相矛盾）。
+    /// 相邻或重叠的丢包并进当前这一段，否则闭合旧段再开新的一段。
+    fn note_upload_gap(&mut self, start: usize, dropped: usize) {
+        if let Some((gap_start, gap_count)) = self.open_upload_gap {
+            if start <= gap_start + gap_count {
+                self.open_upload_gap = Some((gap_start, gap_count + dropped));
+                return;
+            }
+        }
+        self.close_upload_gap();
+        self.open_upload_gap = Some((start, dropped));
+    }
+
     /// 只收取后台事件，不喂音频：静音期也要让已返回的 final 出字。
     pub fn poll(&mut self) -> Vec<StreamEvent> {
         let mut events = Vec::new();
@@ -664,22 +680,7 @@ impl CloudStreamingSession {
                 self.fed_since_commit = true;
                 if dropped > 0 {
                     // 没送出去：缺口起点就是这段音频的起点（整段都没发出去）。
-                    let start = audio_start;
-                    // **连续丢包并成一条**：网络持续背压时每一批都会丢一点，
-                    // 逐条上报会刷出几百个 [[gap:1]]，而且每条都声称丢了
-                    // 1 秒（累计时长自相矛盾）。相邻或重叠的丢包并进去。
-                    let merged = match self.open_upload_gap {
-                        Some((gap_start, gap_count)) if start <= gap_start + gap_count => {
-                            self.open_upload_gap = Some((gap_start, gap_count + dropped));
-                            true
-                        }
-                        _ => false,
-                    };
-                    if !merged {
-                        // 上一段丢包到此为止 → 闭合它，再开新的一段。
-                        self.close_upload_gap();
-                        self.open_upload_gap = Some((start, dropped));
-                    }
+                    self.note_upload_gap(audio_start, dropped);
                 } else if outcome.delivered {
                     // 这次真的送出去了 → 丢包段结束。
                     // **「只是攒进 provider 的包里」不算投递** —— 否则正在累积
@@ -742,18 +743,7 @@ impl CloudStreamingSession {
                         let dropped = outcome.dropped;
                         if dropped > 0 {
                             // 尾部重采样出来的一小段没送出去 → 并进当前丢包段。
-                            let start = self.fed_end;
-                            let merged = match self.open_upload_gap {
-                                Some((gap_start, gap_count)) if start <= gap_start + gap_count => {
-                                    self.open_upload_gap = Some((gap_start, gap_count + dropped));
-                                    true
-                                }
-                                _ => false,
-                            };
-                            if !merged {
-                                self.close_upload_gap();
-                                self.open_upload_gap = Some((start, dropped));
-                            }
+                            self.note_upload_gap(self.fed_end, dropped);
                         } else if outcome.delivered {
                             self.close_upload_gap();
                         }
