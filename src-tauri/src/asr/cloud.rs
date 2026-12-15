@@ -667,12 +667,12 @@ impl CloudStreamingSession {
         // 这段音频在真实录音时间轴上的起点。
         let audio_start = end.saturating_sub(samples.len());
         self.timeline.note_audio(audio_start);
-        // 升采样在 f32 域做，i16 转换在其后（provider 收 16k 时不升采样）。
-        let resampled = match &self.resampler {
-            Some(resampler) => resampler.resample(samples, false),
-            None => samples.to_vec(),
+        // 升采样在 f32 域做，i16 转换在其后；provider 收 16k 时直接转，
+        // 不要再先 `to_vec()` 复制一份 f32（火山 / 阿里都是 16k）。
+        let pcm = match &self.resampler {
+            Some(resampler) => to_i16(&resampler.resample(samples, false)),
+            None => to_i16(samples),
         };
-        let pcm = to_i16(&resampled);
         match self.provider.send_audio(&pcm) {
             Ok(outcome) => {
                 let dropped = outcome.dropped;
