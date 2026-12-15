@@ -364,15 +364,19 @@ impl Recorder {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        if let Some(error) = self.error.lock().unwrap().take() {
-            return Err(error);
+        if let Ok(mut guard) = self.error.lock() {
+            if let Some(error) = guard.take() {
+                return Err(error);
+            }
         }
         Ok(())
     }
 
     #[cfg(test)]
     pub fn inject_error(&self, error: String) {
-        *self.error.lock().unwrap() = Some(error);
+        if let Ok(mut guard) = self.error.lock() {
+            *guard = Some(error);
+        }
     }
 
     pub fn cancel(mut self) {
