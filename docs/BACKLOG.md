@@ -100,6 +100,11 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 
 **验证**：mutation 自证 —— 把 `VAD_THRESHOLD` 改回 0.5 → 断言必须红；`cargo test --lib` 全绿。
 
+**已实现（2026-12-15，按用户要求未运行测试）**：
+- `engine/tests.rs` 的 `both_modes_share_vad_params` 补 `assert_eq!(offline.silero_vad.threshold, VAD_THRESHOLD)`。
+- `record/tests.rs` 的 `vad_detector()` 改调 `crate::engine::cloud_vad_config()`（走生产 `vad_config()`）。
+- 待跑 `cargo test --lib` 与阈值 mutation 后改 ✅。
+
 ### BL-16 · `audio.rs` 的锁处理风格统一（`stop()` 会 panic）⬜
 
 **现状**：同一个文件里两种写法 —— `samples.lock()` 的 5 处用 `if let Ok(guard) = ...` 兜底，
@@ -111,6 +116,9 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 （`inject_error` 是 `#[cfg(test)]`，可以留 `unwrap`，但顺手统一更好。）
 
 **验证**：`cargo test --lib` 全绿；mutation 自证无意义（改回 `unwrap` 不会红，这条是风格/稳健性统一）。
+
+**已实现（2026-12-15，按用户要求未运行测试）**：`audio.rs` 的 `Recorder::stop` 与 `inject_error` 两处
+`.unwrap()` 改成 `if let Ok(mut guard) = self.error.lock()`。待跑 `cargo test --lib` 后改 ✅。
 
 ### BL-17 · 凭据扩散面收口 ⬜
 
@@ -130,6 +138,15 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 
 **验证**：`cargo test --lib` 全绿；mutation 自证 Debug 脱敏（加一个临时 `{:?}` 打印 → 输出不含 key）。
 
+**已实现（2026-12-15，按用户要求未运行测试）**：
+- `engine.rs` 新增 `EngineSettings` 快照（只含 `model_dir` / `language` / `itn` / `hotwords`），
+  `install_engine` 锁内只取这四项，不再整体 clone `Settings`；设置锁中毒改为返回 `error.settingsState`。
+  同步改了 `load_engine` / `ensure_streaming_engine` 与 `engine/tests.rs` 的两处测试闭包。
+- `settings.rs` 的 `CloudProfile` 去掉 `derive(Debug)`，手写 `impl Debug` 用 `mask_secret(&api_key)` 打码；
+  `settings/cloud_tests.rs` 新增 `debug_output_masks_the_credential`。
+- 未覆盖：`status_of` / `start_*` 里的 `state.settings()` 仍整体 clone（后续可单独处理）。
+- 待跑 `cargo test --lib` 与 Debug mutation 后改 ✅。
+
 ### BL-18 · `overlap_cut` / `is_merge_punct` 补测试 ⬜
 
 **现状**：超长句（>90 秒窗口）合并时**裁掉公共前缀**的纯函数 `overlap_cut`（`asr.rs:193`）
@@ -141,7 +158,14 @@ RC-K25 已经做过一轮对齐（空 key = 不改 / 删活动项落点 / 未知
 
 **验证**：`cargo test --lib` 全绿；mutation 自证 —— 把 `MIN_OVERLAP_CHARS` 或反向扫描改坏 → 断言红。
 
+**已实现（2026-12-15，按用户要求未运行测试）**：`asr/merge_tests.rs` 新增 8 条断言：标点判定
+（ASCII / 全角 / 非标点）、无重叠、ASCII 标点 / 全角标点落在重叠区、emoji 字节映射、
+恰好 4 字 / 3 字边界、重叠覆盖整个 `next`、重叠超过 `MAX_OVERLAP_CHARS` 封顶。
+待跑 `cargo test --lib` 与 mutation 后改 ✅。
+
 ### BL-21 · `select.js` 补 `role="listbox"` ⬜
+
+> 2026-12-15 核实：`src/select.js:96,101` 已有 `role="listbox"` / `role="option"`（代码已做，仅缺验证记录；待跑 `check:ui` 后改 ✅）。
 
 **现状**：`select.js` 自绘下拉声明了 `aria-haspopup="listbox"`、`aria-expanded`、`aria-selected`，
 键盘也可达（`keydown`），但弹层本身没有 `role="listbox"` —— 屏幕阅读器拿到的是一个无角色容器。

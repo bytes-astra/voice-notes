@@ -73,7 +73,7 @@
 | RC-A7 | 停止等待失败不得交出半截结果，且要置 discard | `record/tests.rs` wait_failure_returns_no_partial_result | ✅ |
 | RC-A8 | 麦克风故障不能阻断 ASR 收尾，也不能把空结果写历史 | `record/tests.rs` capture_failure_does_not_discard_finished_transcript / capture_failure_without_transcript_returns_error；UI `麦克风异常后回到空闲` / `麦克风异常保留部分结果` / `麦克风异常写入历史` | ✅ |
 | RC-A9 | 识别结果为空（VAD 丢音频）必须留痕，不能白丢 | `asr/tests.rs` warns_only_when_speech_went_missing | ✅ |
-| RC-A11 | 后端错误码 SHALL 是**类型**（枚举）而不是字符串拼接：拼错的 key 编译期就要红。字典里查不到的 key 界面显示 `error.unknown`，原文与细节只进日志 | `error_code.rs` 的 `ErrorCode` 枚举（79 个变体）+ `ErrorCode::key()` 的**唯一**映射表（`Display` 与 `from_key` 都走它）；`error_code/tests.rs` key 形状 / 反查与 Display 同表 / key 不重复 / `ALL_ERROR_CODES` 覆盖每个 key / 未知 key 返回 `None`；`check-i18n` 扫**枚举的 key 表**（错误码是类型了，调用点没有字面量可扫）→ 枚举里的 key 不在字典里就红；`record.rs` 的 `is_stop_failed` / `models.rs` 的 `is_cancelled` 改成枚举比较（带细节 / 不带细节都认得出） | ✅ 2026-11-24 |
+| RC-A11 | 后端错误码 SHALL 是**类型**（枚举）而不是字符串拼接：拼错的 key 编译期就要红。字典里查不到的 key 界面显示 `error.unknown`，原文与细节只进日志 | `error_code.rs` 的 `ErrorCode` 枚举（81 个变体）+ `ErrorCode::key()` 的**唯一**映射表（`Display` 与 `from_key` 都走它）；`error_code/tests.rs` key 形状 / 反查与 Display 同表 / key 不重复 / `ALL_ERROR_CODES` 覆盖每个 key / 未知 key 返回 `None`；`check-i18n` 扫**枚举的 key 表**（错误码是类型了，调用点没有字面量可扫）→ 枚举里的 key 不在字典里就红；`record.rs` 的 `is_stop_failed` / `models.rs` 的 `is_cancelled` 改成枚举比较（带细节 / 不带细节都认得出） | ✅ 2026-11-24 |
 | RC-A10 | 历史写入失败（配额满 / 无痕模式）必须留痕，不能静默：用户以为存上了，下次打开发现历史没了 | `src/core.js` 的 `historyStorageSet`（catch 里 `logEvent('ERROR', …)`，细节只进日志）；UI `历史写入失败会记日志` | ✅ 2026-11-21 |
 
 ### B. 缺口与时间轴口径（10 条）
@@ -96,7 +96,7 @@
 | ID | 不变量 | 守卫 | 状态 |
 | --- | --- | --- | --- |
 | RC-C1 | 整段 / 流式的拼句规则逐条一致（CJK 区间带端点开闭、占位符完整形状、三条规则的表达式） | `scripts/check-join.mjs` + `check-join.test.mjs`（14 条变异测试） | ✅ |
-| RC-C2 | VAD 参数两模式一致（共有参数；`max_speech_duration` 允许不同 —— 整段 30s 切句 / 流式 20s 门控） | `engine.rs` 的 `vad_config()`（两模式唯一出处）+ `engine/tests.rs` 两模式_vad_参数一致 | ✅ 2026-11-03 |
+| RC-C2 | VAD 参数两模式一致（共有参数；`max_speech_duration` 允许不同 —— 整段 30s 切句 / 流式 20s 门控） | `engine.rs` 的 `vad_config()`（两模式唯一出处）+ `engine/tests.rs` 两模式_vad_参数一致（2026-12-15 补：`both_modes_share_vad_params` 同时断言 `threshold == VAD_THRESHOLD`，`record/tests.rs` 的测试 VAD 复用 `cloud_vad_config()`） | ✅ 2026-11-03 |
 | RC-C3 | 录音过短的提示两模式走同一套守卫，文案带秒数（「至少说 0.2 秒」而不是「至少说 {seconds} 秒」） | `record/tests.rs` too_short_transcript_reports_seconds；UI `录音过短的提示带秒数`（`record.tooShort:0.2` → 「录音太短，至少说 0.2 秒」） | ✅ 2026-11-03 |
 | RC-C4 | 徽标三态两模式一致（不能一个红一个灰） | UI `流式引擎报错时徽标是红底` / `流式引擎报错时状态点标红` | ✅ |
 | RC-C5 | 短句合并层两模式共用（短于 3 秒不立刻定稿，间隔超 2 秒不合并） | `asr/merger_tests.rs` 全 6 条 | ✅ |
