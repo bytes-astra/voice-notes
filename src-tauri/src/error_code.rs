@@ -55,6 +55,8 @@ pub enum ErrorCode {
     DecodeNoAudioTrack,
     /// `decode.openFailed`
     DecodeOpenFailed,
+    /// `decode.partial` —— 文件解码只完成了一部分。
+    DecodePartial,
     /// `decode.unknownFormat`
     DecodeUnknownFormat,
     /// `error.appConfigDir`
@@ -147,6 +149,8 @@ pub enum ErrorCode {
     RecordDeviceNotFound,
     /// `record.empty`
     RecordEmpty,
+    /// `record.gapWarning` —— 有音频未能识别（缺口提示，不致命）。
+    RecordGapWarning,
     /// `record.micConfigFailed`
     RecordMicConfigFailed,
     /// `record.micError`
@@ -207,6 +211,7 @@ impl ErrorCode {
             ErrorCode::DecodeFailed => "decode.failed",
             ErrorCode::DecodeNoAudioTrack => "decode.noAudioTrack",
             ErrorCode::DecodeOpenFailed => "decode.openFailed",
+            ErrorCode::DecodePartial => "decode.partial",
             ErrorCode::DecodeUnknownFormat => "decode.unknownFormat",
             ErrorCode::ErrorAppConfigDir => "error.appConfigDir",
             ErrorCode::ErrorAppDataDirFailed => "error.appDataDirFailed",
@@ -253,6 +258,7 @@ impl ErrorCode {
             ErrorCode::RecordConfigLocked => "record.configLocked",
             ErrorCode::RecordDeviceNotFound => "record.deviceNotFound",
             ErrorCode::RecordEmpty => "record.empty",
+            ErrorCode::RecordGapWarning => "record.gapWarning",
             ErrorCode::RecordMicConfigFailed => "record.micConfigFailed",
             ErrorCode::RecordMicError => "record.micError",
             ErrorCode::RecordMicFormatUnsupported => "record.micFormatUnsupported",
@@ -306,6 +312,7 @@ pub const ALL_ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::DecodeFailed,
     ErrorCode::DecodeNoAudioTrack,
     ErrorCode::DecodeOpenFailed,
+    ErrorCode::DecodePartial,
     ErrorCode::DecodeUnknownFormat,
     ErrorCode::ErrorAppConfigDir,
     ErrorCode::ErrorAppDataDirFailed,
@@ -352,6 +359,7 @@ pub const ALL_ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::RecordConfigLocked,
     ErrorCode::RecordDeviceNotFound,
     ErrorCode::RecordEmpty,
+    ErrorCode::RecordGapWarning,
     ErrorCode::RecordMicConfigFailed,
     ErrorCode::RecordMicError,
     ErrorCode::RecordMicFormatUnsupported,

@@ -293,9 +293,9 @@ pub struct AudioErrorPayload {
 
 impl AudioErrorPayload {
     /// 只有错误码的提示（致命）。
-    pub fn fatal(code: &str) -> Self {
+    pub fn fatal(key: ErrorCode) -> Self {
         Self {
-            code: code.to_string(),
+            code: key.to_string(),
             detail: None,
             seconds: None,
             fatal: true,
@@ -304,9 +304,9 @@ impl AudioErrorPayload {
     }
 
     /// 带细节的提示（致命）。
-    pub fn fatal_detail(code: &str, detail: impl std::fmt::Display) -> Self {
+    pub fn fatal_detail(key: ErrorCode, detail: impl std::fmt::Display) -> Self {
         Self {
-            code: code.to_string(),
+            code: key.to_string(),
             detail: Some(detail.to_string()),
             seconds: None,
             fatal: true,
@@ -317,7 +317,7 @@ impl AudioErrorPayload {
     /// 缺口提示：不致命，录音继续。
     pub fn gap(seconds: u32) -> Self {
         Self {
-            code: "record.gapWarning".to_string(),
+            code: ErrorCode::RecordGapWarning.to_string(),
             detail: None,
             seconds: Some(seconds),
             fatal: false,
@@ -326,9 +326,9 @@ impl AudioErrorPayload {
     }
 
     /// 解码只完成一部分：不致命，但要把原因报给用户。
-    pub fn partial(code: &str, detail: impl std::fmt::Display) -> Self {
+    pub fn partial(key: ErrorCode, detail: impl std::fmt::Display) -> Self {
         Self {
-            code: code.to_string(),
+            code: key.to_string(),
             detail: Some(detail.to_string()),
             seconds: None,
             fatal: false,
@@ -677,7 +677,7 @@ fn stream_error_handler(
                 "audio:error",
                 AudioErrorPayload {
                     session_id: Some(*session_id),
-                    ..AudioErrorPayload::fatal_detail("record.micError", err)
+                    ..AudioErrorPayload::fatal_detail(ErrorCode::RecordMicError, err)
                 },
             );
         }

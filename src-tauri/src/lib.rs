@@ -1067,10 +1067,10 @@ async fn transcribe_file(
         })?;
         // 解码只完成了一部分：界面只提示「文件解码中断」，原因进日志。
         if let Some(warning) = decode_info.warning {
-            log::warn(format!("decode.partial: {warning}"));
+            log::warn(format!("{}: {warning}", ErrorCode::DecodePartial));
             let _ = thread_app.emit(
                 "audio:error",
-                AudioErrorPayload::partial("decode.partial", warning),
+                AudioErrorPayload::partial(ErrorCode::DecodePartial, warning),
             );
         }
 
