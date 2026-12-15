@@ -380,6 +380,29 @@ pub struct StreamingEngineKey {
     pub hotwords: Vec<String>,
 }
 
+/// 装引擎时需要的设置快照：只含影响识别的字段。
+///
+/// **不要整体 clone `Settings`**：那会把云端连接的 `api_key` 明文一起带进来
+/// （凭据扩散面）。新增影响引擎身份的设置时，在这里同步加字段。
+#[derive(Clone, Debug, Default)]
+pub struct EngineSettings {
+    pub model_dir: Option<String>,
+    pub language: String,
+    pub itn: bool,
+    pub hotwords: Vec<String>,
+}
+
+impl From<&Settings> for EngineSettings {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            model_dir: settings.model_dir.clone(),
+            language: settings.language.clone(),
+            itn: settings.itn,
+            hotwords: settings.hotwords.clone(),
+        }
+    }
+}
+
 /// 装引擎的骨架：拿槽锁 → 锁内读设置 → 算这次要装的身份 → 比身份 → 复用或重建。
 ///
 /// 「锁内读设置」是关键：设置是在**锁外**被改的（`set_model_dir` /
@@ -392,7 +415,7 @@ pub fn install_engine<T, K, P>(
     engine_slot: &Mutex<Option<Arc<T>>>,
     settings: &Mutex<Settings>,
     key_of: impl Fn(&T) -> K,
-    prepare: impl Fn(&Settings) -> Result<(K, P), String>,
+    prepare: impl Fn(&EngineSettings) -> Result<(K, P), String>,
     build: impl FnOnce(P) -> Result<T, String>,
     lock_error: ErrorCode,
 ) -> Result<Arc<T>, String>
@@ -401,7 +424,12 @@ where
 {
     let mut guard = engine_slot.lock().map_err(|_| code(lock_error))?;
     // ★ 锁内读设置：设置在锁外被改，这里读到的就是改完之后的那份。
-    let current = settings.lock().map(|s| s.clone()).unwrap_or_default();
+    // 只取引擎身份需要的字段，不整体 clone `Settings`（凭据不进来）；
+    // 设置锁中毒就报错，不退回默认设置去建引擎。
+    let current = settings
+        .lock()
+        .map(|s| EngineSettings::from(&*s))
+        .map_err(|_| code(ErrorCode::ErrorSettingsState))?;
     let (wanted, prepared) = prepare(&current)?;
     if let Some(existing) = guard.as_ref() {
         if key_of(existing) == wanted {
@@ -435,7 +463,7 @@ pub async fn load_engine(app: &AppHandle, state: &AppState) -> Result<Arc<Engine
             &slot,
             &settings,
             |engine: &Engine| engine.key.clone(),
-            |s: &Settings| {
+            |s: &EngineSettings| {
                 let paths = models::resolve(&build_app, s.model_dir.as_deref())
                     .ok_or_else(|| code(ErrorCode::ModelNeedOffline))?;
                 let key = OfflineEngineKey {
@@ -526,7 +554,7 @@ pub async fn ensure_streaming_engine(
                 &slot,
                 &settings,
                 |engine: &StreamingEngine| engine.key.clone(),
-                |s: &Settings| {
+                |s: &EngineSettings| {
                     let key = StreamingEngineKey {
                         hotwords: s.hotwords.clone(),
                     };

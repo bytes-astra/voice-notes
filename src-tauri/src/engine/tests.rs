@@ -19,7 +19,7 @@ struct FakeStreaming {
 }
 
 /// 假整段引擎的身份：照着设置里的模型目录 / 语言 / ITN 算。
-fn fake_offline_key(settings: &Settings) -> OfflineEngineKey {
+fn fake_offline_key(settings: &EngineSettings) -> OfflineEngineKey {
     OfflineEngineKey {
         model_dir: settings.model_dir.clone().unwrap_or_default(),
         language: settings.language.clone(),
@@ -36,7 +36,7 @@ fn fake_offline_engine(
         slot,
         settings,
         |engine: &FakeEngine| engine.key.clone(),
-        |s: &Settings| {
+        |s: &EngineSettings| {
             let key = fake_offline_key(s);
             Ok((key.clone(), key))
         },
@@ -54,7 +54,7 @@ fn fake_streaming_engine(
         slot,
         settings,
         |engine: &FakeStreaming| engine.key.clone(),
-        |s: &Settings| {
+        |s: &EngineSettings| {
             let key = StreamingEngineKey {
                 hotwords: s.hotwords.clone(),
             };

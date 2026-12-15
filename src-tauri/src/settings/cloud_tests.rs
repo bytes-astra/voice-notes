@@ -516,3 +516,17 @@ fn unknown_profile_is_reported_instead_of_silently_ignored() {
     assert!(delete_cloud_profile(&mut settings, "p-9").is_err());
     assert_eq!(settings.cloud_profiles.len(), 1, "不该动现有的连接");
 }
+
+/// `{:?}` 输出不能带凭据明文（否则谁顺手 print 一下就进日志了）。
+#[test]
+fn debug_output_masks_the_credential() {
+    const SECRET: &str = "sk-very-secret-credential-1234";
+    let item = profile("aliyun", SECRET, "model-x");
+    let debug = format!("{item:?}");
+    assert!(!debug.contains(SECRET), "Debug 输出泄露了凭据明文：{debug}");
+    assert!(
+        debug.contains(&mask_secret(SECRET)),
+        "Debug 输出应带掩码（与 mask_secret 同口径）：{debug}"
+    );
+    assert!(debug.contains("model-x"), "非凭据字段应照常输出：{debug}");
+}

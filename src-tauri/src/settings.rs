@@ -49,7 +49,7 @@ pub struct Settings {
 ///
 /// **为什么一条 = 一整套**：地址、密钥、模型 / 资源标识是**同一家**的 —— 换
 /// provider 换的是整套，不是单个字段（拆开会让用户在两条半配置之间来回切）。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CloudProfile {
     /// 稳定 id（`p-1` 那种）：删除某条后活动 id 仍要能对上。
@@ -65,6 +65,20 @@ pub struct CloudProfile {
     /// 模型 / 资源标识 —— **按 provider 解释**：
     /// Realtime 与阿里是模型名，火山是 `X-Api-Resource-Id`。
     pub model: String,
+}
+
+impl std::fmt::Debug for CloudProfile {
+    /// 凭据明文不能经 `{:?}` 进日志：与 `mask_secret` 同一口径打码。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudProfile")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &mask_secret(&self.api_key))
+            .field("model", &self.model)
+            .finish()
+    }
 }
 
 impl Default for Settings {
