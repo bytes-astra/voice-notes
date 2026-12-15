@@ -662,6 +662,32 @@ fn gate(caps: asr::cloud::Capabilities, vad_available: bool) -> Result<bool, Str
     }
 }
 
+/// 把会话里已闭合的上传丢包转成缺口段：进结果列表，按 `should_emit` 决定
+/// 要不要逐条发实时事件。
+///
+/// 起点是 16 kHz 采样数 → 转成秒（与句子区间同一把尺子）；缺口标记打在
+/// 丢掉的起点：这段音频已经算在包含它的那句区间里，打在终点会排到句子后面。
+fn emit_upload_gaps(
+    session: &mut asr::cloud::CloudStreamingSession,
+    gaps: &mut Vec<asr::Segment>,
+    should_emit: impl Fn() -> bool,
+    emit: &mut impl FnMut(Vec<StreamEvent>),
+) {
+    for (start, dropped) in session.take_upload_gaps() {
+        let marker = audio::gap_marker(dropped as u32, asr::SAMPLE_RATE as u32);
+        let at = start as f32 / asr::SAMPLE_RATE as f32;
+        let segment = asr::Segment {
+            text: marker,
+            start: at,
+            end: at,
+        };
+        gaps.push(segment.clone());
+        if should_emit() {
+            emit(vec![StreamEvent::Segment(segment)]);
+        }
+    }
+}
+
 /// **云端**模式：边录音边把音频送到云端服务，provider 那边出字。
 ///
 /// 三个入口里**只有它会把音频传出去**（另两个是本地推理）。
@@ -722,20 +748,12 @@ where
         //
         // 缺口标记打在**丢掉的起点**：这段音频已经算在包含它的那句区间里，
         // 打在终点会排到句子后面（读起来像句子之后才丢的）。
-        for (start, dropped) in session.take_upload_gaps() {
-            let marker = audio::gap_marker(dropped as u32, asr::SAMPLE_RATE as u32);
-            // 起点是 16 kHz 采样数 → 转成秒（与句子区间同一把尺子）。
-            let at = start as f32 / asr::SAMPLE_RATE as f32;
-            let segment = asr::Segment {
-                text: marker,
-                start: at,
-                end: at,
-            };
-            gaps.push(segment.clone());
-            if !discard.load(Ordering::Relaxed) {
-                emit(vec![StreamEvent::Segment(segment)]);
-            }
-        }
+        emit_upload_gaps(
+            &mut session,
+            &mut gaps,
+            || !discard.load(Ordering::Relaxed),
+            &mut emit,
+        );
         let at = session.elapsed_seconds();
         if new_audio.dropped > 0 {
             // 采集跟不上：丢掉了一段音频，要在结果里留下可见的缺口。
@@ -825,18 +843,8 @@ where
     emit(events);
     // 收尾这一批的上传丢包也要报告：不然结尾一段音频静默消失。
     // **必须在 finish 之后取** —— 尾部重采样的丢包与没收尾的丢包段都是
-    // finish 时才落账的。
-    for (start, dropped) in session.take_upload_gaps() {
-        let marker = audio::gap_marker(dropped as u32, asr::SAMPLE_RATE as u32);
-        let at = start as f32 / asr::SAMPLE_RATE as f32;
-        let segment = asr::Segment {
-            text: marker,
-            start: at,
-            end: at,
-        };
-        gaps.push(segment.clone());
-        emit(vec![StreamEvent::Segment(segment)]);
-    }
+    // finish 时才落账的。此时已经过了上面的取消检查，正常发出。
+    emit_upload_gaps(&mut session, &mut gaps, || true, &mut emit);
     let mut transcript = session.transcript();
     asr::insert_gaps(&mut transcript, gaps);
     transcript
