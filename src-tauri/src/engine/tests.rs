@@ -346,6 +346,12 @@ fn both_modes_share_vad_params() {
         offline.silero_vad.threshold, streaming.silero_vad.threshold,
         "VAD threshold 分叉了"
     );
+    // 值也要钉住：两模式相等但一起被改回 0.5 时，上面那条照样绿 ——
+    // 远场带 BGM 的人声会重新被 VAD 整段丢掉（见 VAD_THRESHOLD 的注释）。
+    assert_eq!(
+        offline.silero_vad.threshold, VAD_THRESHOLD,
+        "VAD threshold 必须恒为 VAD_THRESHOLD（0.2），别按 Silero 官方默认调回 0.5"
+    );
     assert_eq!(
         offline.silero_vad.min_silence_duration, streaming.silero_vad.min_silence_duration,
         "VAD min_silence_duration 分叉了 —— 断句行为会不一样"

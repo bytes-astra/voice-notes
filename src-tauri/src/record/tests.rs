@@ -79,21 +79,9 @@ fn vad_detector() -> Option<sherpa_onnx::VoiceActivityDetector> {
         candidates.push(parent.join("silero_vad.onnx"));
     }
     let vad = candidates.into_iter().find(|path| path.is_file())?;
-    let config = sherpa_onnx::VadModelConfig {
-        silero_vad: sherpa_onnx::SileroVadModelConfig {
-            model: Some(vad.display().to_string()),
-            threshold: 0.5,
-            min_silence_duration: 0.3,
-            min_speech_duration: 0.25,
-            window_size: 512,
-            max_speech_duration: 60.0,
-        },
-        sample_rate: 16_000,
-        num_threads: 1,
-        provider: Some("cpu".into()),
-        debug: false,
-        ..Default::default()
-    };
+    // 复用生产的 VAD 配置（阈值 / 静音时长 / 窗口全同源）—— 测试里手写一份
+    // 会和生产的 `VAD_THRESHOLD = 0.2` 分叉，跑的是另一个世界。
+    let config = crate::engine::cloud_vad_config(vad.display().to_string());
     sherpa_onnx::VoiceActivityDetector::create(&config, 60.0)
 }
 
