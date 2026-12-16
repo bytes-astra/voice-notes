@@ -66,18 +66,18 @@ fn overlap_cut_returns_zero_without_overlap() {
 /// 重叠区里有 ASCII 标点时照样能对上，切点落在 next 的字符边界上。
 #[test]
 fn overlap_cut_ignores_ascii_punctuation() {
-    let next = "世界。再见";
-    let cut = overlap_cut("你好世界。", next);
-    assert_eq!(cut, "世界。".len(), "切点应在「再见」之前");
+    let next = "世界今天。再见";
+    let cut = overlap_cut("你好世界今天", next);
+    assert_eq!(cut, "世界今天。".len(), "切点应在「再见」之前");
     assert_eq!(&next[cut..], "再见");
 }
 
 /// 重叠区里的全角标点同样忽略，返回的是原始字符串里的字节位置。
 #[test]
 fn overlap_cut_ignores_fullwidth_punctuation() {
-    let next = "一起走《再见》";
-    let cut = overlap_cut("我们《一起》走", next);
-    assert_eq!(cut, "一起走《".len(), "切点应在《之后");
+    let next = "一起出发《再见》";
+    let cut = overlap_cut("我们《一起出发》", next);
+    assert_eq!(cut, "一起出发《".len(), "切点应在《之后");
     assert_eq!(&next[cut..], "再见》");
 }
 
